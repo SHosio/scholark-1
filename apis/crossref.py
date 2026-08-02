@@ -115,3 +115,17 @@ async def get_bibtex(doi_input: str) -> str:
         raise SourceUnavailable("Crossref", f"no BibTeX for DOI '{doi}'")
 
     return f"{bibtex.strip()}\n\n[Source: DOI content negotiation via doi.org]"
+
+
+async def query_bibliographic(text: str, rows: int = 3) -> list[dict]:
+    """Raw Crossref items for a bibliographic query (title + authors).
+
+    Used by the local library's identity pipeline. Returns [] when Crossref
+    has no candidates; raises SourceUnavailable on API failure.
+    """
+    if not text.strip():
+        return []
+    data = await _call_api(BASE_URL, params={"query.bibliographic": text, "rows": rows})
+    if not data or "items" not in data.get("message", {}):
+        raise SourceUnavailable("Crossref", "no data")
+    return data["message"]["items"]

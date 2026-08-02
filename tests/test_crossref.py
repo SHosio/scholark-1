@@ -102,3 +102,22 @@ async def test_search_sends_mailto_when_contact_email_set(monkeypatch):
         await search("test query")
         params = mock.call_args.kwargs.get("params") or mock.call_args[1].get("params")
         assert params.get("mailto") == "polite@example.com"
+
+
+@pytest.mark.asyncio
+async def test_query_bibliographic_returns_items():
+    with patch("apis.crossref.make_request", new_callable=AsyncMock) as mock:
+        mock.return_value = {"message": {"items": [{"DOI": "10.1/a", "title": ["A Title"]}]}}
+        from apis.crossref import query_bibliographic
+        items = await query_bibliographic("A Title Smith")
+        assert items[0]["DOI"] == "10.1/a"
+        _, kwargs = mock.call_args
+        assert kwargs["params"]["query.bibliographic"] == "A Title Smith"
+
+
+@pytest.mark.asyncio
+async def test_query_bibliographic_empty_on_no_items():
+    with patch("apis.crossref.make_request", new_callable=AsyncMock) as mock:
+        mock.return_value = {"message": {"items": []}}
+        from apis.crossref import query_bibliographic
+        assert await query_bibliographic("gibberish") == []
