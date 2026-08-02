@@ -8,6 +8,8 @@ _DEFAULT_PATH = os.path.expanduser("~/.cache/scholark-1/library.db")
 
 _DOC_KEYS = ("id", "path", "hash", "mtime", "doi", "title", "year", "status")
 
+_VALID_STATUSES = {"resolved", "unresolved", "pending_resolution", "skipped"}
+
 
 class LibraryDB:
     def __init__(self, db_path: str = _DEFAULT_PATH):
@@ -46,6 +48,8 @@ class LibraryDB:
         return dict(zip(_DOC_KEYS, row))
 
     def upsert_document(self, path, file_hash, mtime, doi, title, year, status) -> int:
+        if status not in _VALID_STATUSES:
+            raise ValueError(f"Invalid status '{status}'; must be one of {_VALID_STATUSES}")
         doi_norm = doi.lower() if doi else None
         self._conn.execute(
             "INSERT INTO documents (path, hash, mtime, doi, title, year, status) "

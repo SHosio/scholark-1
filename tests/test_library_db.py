@@ -60,3 +60,8 @@ def test_set_document_doi(db):
     doc = db.get_document_by_path("/pdfs/a.pdf")
     assert doc["doi"] == "10.5/fixed"
     assert doc["status"] == "resolved"
+
+
+def test_upsert_invalid_status_raises_valueerror(db):
+    with pytest.raises(ValueError, match="Invalid status"):
+        db.upsert_document("/pdfs/a.pdf", "a", 1.0, None, None, None, "invalid_status")
