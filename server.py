@@ -125,6 +125,17 @@ def _local_copy_note(dois: list[str]) -> str:
         return ""
 
 
+def _embed_missing_chunks(lib: LibraryDB) -> int:
+    """Embed chunks that have no stored vector yet. Returns count embedded."""
+    todo = lib.chunks_missing_vectors()
+    for start in range(0, len(todo), 64):
+        batch = todo[start : start + 64]
+        vectors = lib_semantic.embed_texts([text for _, text in batch])
+        for (chunk_id, _), vec in zip(batch, vectors):
+            lib.store_vector(chunk_id, vec)
+    return len(todo)
+
+
 
 def _deduplicate_results(sections: list[str]) -> tuple[list[str], int]:
     """Remove duplicate papers across sections based on DOI.
@@ -533,20 +544,13 @@ async def enable_semantic_search() -> str:
         return f"Could not enable semantic search. {msg}"
 
     lib = _get_library()
-    chunks = lib.iter_chunks()
-    if not chunks:
-        return f"{msg}\nThe index is empty; run index_local_pdfs, then search normally."
-
-    todo = [c for c in chunks]
-    for start in range(0, len(todo), 64):
-        batch = todo[start : start + 64]
-        vectors = lib_semantic.embed_texts([text for _, text in batch])
-        for (chunk_id, _), vec in zip(batch, vectors):
-            lib.store_vector(chunk_id, vec)
-
+    if lib.chunk_count() == 0:
+        return f"{msg}\nThe index is empty; index_local_pdfs or any search will fill it."
+    embedded = _embed_missing_chunks(lib)
     return (
-        f"{msg}\nEmbedded {len(todo)} chunks. search_local_pdfs now uses "
-        "hybrid keyword + semantic ranking.\n\n[Source: Local library]"
+        f"{msg}\nEmbedded {embedded} chunk(s) ({lib.vector_count()} total vectors). "
+        "search_local_pdfs now uses hybrid keyword + semantic ranking, and future "
+        "searches embed newly indexed PDFs automatically.\n\n[Source: Local library]"
     )
 
 

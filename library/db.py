@@ -174,6 +174,13 @@ class LibraryDB:
     def iter_chunks(self) -> list[tuple[int, str]]:
         return self._conn.execute("SELECT id, text FROM chunks ORDER BY id").fetchall()
 
+    def chunks_missing_vectors(self) -> list[tuple[int, str]]:
+        return self._conn.execute(
+            "SELECT c.id, c.text FROM chunks c "
+            "LEFT JOIN vectors v ON v.chunk_id = c.id "
+            "WHERE v.chunk_id IS NULL ORDER BY c.id"
+        ).fetchall()
+
     def store_vector(self, chunk_id: int, vector: list[float]) -> None:
         blob = struct.pack(f"{len(vector)}f", *vector)
         self._conn.execute(

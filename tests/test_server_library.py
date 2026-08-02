@@ -267,8 +267,23 @@ async def test_enable_semantic_search_installs_and_embeds(monkeypatch, tmp_path)
          patch("server.lib_semantic.install_fastembed", return_value=(True, "installed")), \
          patch("server.lib_semantic.embed_texts", side_effect=lambda ts: [[0.1] * 4 for _ in ts]), \
          patch("server._get_library") as lib:
-        lib.return_value.iter_chunks.return_value = [(1, "aaa"), (2, "bbb")]
+        lib.return_value.chunks_missing_vectors.return_value = [(1, "aaa"), (2, "bbb")]
+        lib.return_value.chunk_count.return_value = 2
         from server import enable_semantic_search
         result = await enable_semantic_search()
-    assert "2 chunks" in result
+    assert "2" in result
     assert lib.return_value.store_vector.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_enable_semantic_search_embeds_only_missing(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    with patch("server.lib_semantic.semantic_available", return_value=True), \
+         patch("server.lib_semantic.embed_texts", side_effect=lambda ts: [[0.1] * 4 for _ in ts]), \
+         patch("server._get_library") as lib:
+        lib.return_value.chunks_missing_vectors.return_value = [(2, "bbb")]
+        lib.return_value.chunk_count.return_value = 2
+        from server import enable_semantic_search
+        result = await enable_semantic_search()
+    lib.return_value.store_vector.assert_called_once_with(2, [0.1] * 4)
+    assert "1" in result

@@ -131,3 +131,13 @@ def test_store_and_load_vectors(db):
     assert vectors[0][0] == chunk_id
     assert vectors[0][1] == pytest.approx([0.1, 0.2, 0.3])
     assert db.vector_count() == 1
+
+
+def test_chunks_missing_vectors(db):
+    doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "aaa"), (2, "bbb")])
+    ids = [cid for cid, _ in db.iter_chunks()]
+    db.store_vector(ids[0], [0.1, 0.2])
+    missing = db.chunks_missing_vectors()
+    assert missing == [(ids[1], "bbb")]
+    db.store_vector(ids[1], [0.3, 0.4])
+    assert db.chunks_missing_vectors() == []
