@@ -88,9 +88,9 @@ async def test_resolve_local_pdf_attaches_doi(monkeypatch, tmp_path):
         details.return_value = "**Found Paper**\n  Year: 2018\n  [Source: Crossref]"
         retr.return_value = False
         from server import resolve_local_pdf
-        result = await resolve_local_pdf("mystery.pdf", "10.5/found")
+        result = await resolve_local_pdf("mystery.pdf", "10.5555/found")
     lib.return_value.set_document_doi.assert_called_once()
-    assert "10.5/found" in result
+    assert "10.5555/found" in result
     assert "Found Paper" in result
 
 
@@ -100,7 +100,7 @@ async def test_resolve_local_pdf_unknown_file(monkeypatch, tmp_path):
     with patch("server._get_library") as lib:
         lib.return_value.get_document_by_path.return_value = None
         from server import resolve_local_pdf
-        result = await resolve_local_pdf("nope.pdf", "10.5/x")
+        result = await resolve_local_pdf("nope.pdf", "10.5555/x")
     assert "not in the index" in result.lower()
 
 
@@ -124,5 +124,5 @@ async def test_resolve_local_pdf_retracted_paper_warns(monkeypatch, tmp_path):
         details.return_value = "**Bad Paper**\n  [Source: Crossref]"
         retr.return_value = True
         from server import resolve_local_pdf
-        result = await resolve_local_pdf("m.pdf", "10.9/bad")
+        result = await resolve_local_pdf("m.pdf", "10.5555/bad")
     assert "RETRACTION ALERT" in result

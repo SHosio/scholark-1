@@ -542,7 +542,7 @@ async def resolve_local_pdf(filename: str, doi: str) -> str:
         return _NO_FOLDER_MSG
 
     normalized = crossref.normalize_doi(doi)
-    if not re.match(r"^10\.\d+/", normalized):
+    if not re.match(r"^10\.\d{4,}/", normalized):
         return f"'{doi}' does not look like a valid DOI (expected 10.xxxx/...)."
 
     lib = _get_library()
