@@ -75,10 +75,12 @@ Then ask your AI to index it:
 
 This calls `index_local_pdfs`, which walks the folder and, for each PDF, tries to resolve it to a DOI using a printed DOI found in the text, an arXiv ID, or, as a last resort, a Crossref title lookup that only accepts matches above a 0.9 similarity threshold. It never guesses a DOI it can't verify. Indexing is incremental, so re-running it only processes new or changed files, and any newly resolved DOI is checked against OpenAlex's retraction flag on the spot.
 
-Every indexed file lands in one of two states:
+Most files end up resolved or unresolved. Two more outcomes are possible, and `index_local_pdfs` reports counts for all four:
 
 - **Resolved** — the PDF has a verified DOI. Its search results carry full citation info, and `doi_to_bibtex` works on it directly.
 - **Unresolved** — no DOI could be verified. The file stays searchable, always labeled "unresolved identity," and should be cited by filename only. Use `resolve_local_pdf` to attach a DOI once you know it.
+- **Pending** — the Crossref title lookup needed to verify a match failed, usually because Crossref was unavailable at index time. These files are retried automatically on the next `index_local_pdfs` run.
+- **Skipped** — the PDF has no text layer or could not be read (for example, it's encrypted or scanned). Skipped files stay out of the search index; OCR is not supported.
 
 | Tool | What it does |
 |---|---|
@@ -93,13 +95,14 @@ Once a local PDF library is in use, `search_papers` and `fetch_paper_details` ma
 
 ## Configuration
 
-All configuration is optional. Without any config, 5 of 6 tools work immediately.
+All configuration is optional. Without any config, 5 of 10 tools work immediately. The local-library tools need `SCHOLARK_PDF_DIR`, and `find_open_access` needs an email. Everything else works with zero config.
 
 | Variable | Required? | What it does | How to get it |
 |---|---|---|---|
 | `SCHOLARK_CONTACT_EMAIL` | No, but recommended | One email for all polite pools (OpenAlex, Crossref, Unpaywall) — fewer rate limits, and it unlocks `find_open_access` | Just your email |
 | `SEMANTIC_SCHOLAR_API_KEY` | No | Higher rate limits | [Free key](https://www.semanticscholar.org/product/api#api-key) |
 | `OPENALEX_EMAIL`, `CROSSREF_MAILTO`, `UNPAYWALL_EMAIL` | No | Per-service overrides; each falls back to `SCHOLARK_CONTACT_EMAIL` | Just your email |
+| `SCHOLARK_PDF_DIR` | No | Folder of PDFs to index and search locally; unlocks `index_local_pdfs`, `search_local_pdfs`, `resolve_local_pdf`, `enable_semantic_search` | A path to a folder of PDFs on your machine |
 
 Pass env vars with `-e` when installing:
 
@@ -168,7 +171,11 @@ The AI reads your argument, spots what's thin, searches real databases instead o
       "mcp__scholark-1__search_by_topic",
       "mcp__scholark-1__doi_to_bibtex",
       "mcp__scholark-1__find_open_access",
-      "mcp__scholark-1__get_citation_context"
+      "mcp__scholark-1__get_citation_context",
+      "mcp__scholark-1__index_local_pdfs",
+      "mcp__scholark-1__search_local_pdfs",
+      "mcp__scholark-1__resolve_local_pdf",
+      "mcp__scholark-1__enable_semantic_search"
     ]
   }
 }
