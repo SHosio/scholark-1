@@ -126,3 +126,75 @@ async def test_resolve_local_pdf_retracted_paper_warns(monkeypatch, tmp_path):
         from server import resolve_local_pdf
         result = await resolve_local_pdf("m.pdf", "10.5555/bad")
     assert "RETRACTION ALERT" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_paper_details_shows_local_copy(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    doc = {"id": 1, "path": str(tmp_path / "smith2019.pdf"), "hash": "h",
+           "mtime": 1.0, "doi": "10.1234/test", "title": "T", "year": 2019,
+           "status": "resolved"}
+    with patch("apis.semantic_scholar.get_paper_details", new_callable=AsyncMock) as ss, \
+         patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr, \
+         patch("server._get_cache") as cache, \
+         patch("server._get_library") as lib:
+        cache.return_value.get.return_value = None
+        ss.return_value = "**Test Paper**\n  [Source: Semantic Scholar]"
+        retr.return_value = False
+        lib.return_value.get_document_by_doi.return_value = doc
+        from server import fetch_paper_details
+        result = await fetch_paper_details("10.1234/test")
+    assert "full text on this machine" in result
+    assert "smith2019.pdf" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_paper_details_no_local_note_when_absent(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    with patch("apis.semantic_scholar.get_paper_details", new_callable=AsyncMock) as ss, \
+         patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr, \
+         patch("server._get_cache") as cache, \
+         patch("server._get_library") as lib:
+        cache.return_value.get.return_value = None
+        ss.return_value = "**Test Paper**\n  [Source: Semantic Scholar]"
+        retr.return_value = False
+        lib.return_value.get_document_by_doi.return_value = None
+        from server import fetch_paper_details
+        result = await fetch_paper_details("10.1234/test")
+    assert "full text on this machine" not in result
+
+
+@pytest.mark.asyncio
+async def test_search_papers_lists_local_copies(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    doc = {"id": 1, "path": str(tmp_path / "here.pdf"), "hash": "h",
+           "mtime": 1.0, "doi": "10.1000/ss", "title": "T", "year": 2019,
+           "status": "resolved"}
+
+    def by_doi(doi):
+        return doc if doi == "10.1000/ss" else None
+
+    with patch("apis.semantic_scholar.search", new_callable=AsyncMock) as ss, \
+         patch("apis.openalex.search", new_callable=AsyncMock) as oa, \
+         patch("apis.crossref.search", new_callable=AsyncMock) as cr, \
+         patch("apis.pubmed.search", new_callable=AsyncMock) as pm, \
+         patch("server._get_library") as lib:
+        ss.return_value = "**Paper A**\n  DOI: 10.1000/ss\n  [Source: Semantic Scholar]"
+        oa.return_value = "**Paper B**\n  DOI: 10.1000/oa\n  [Source: OpenAlex]"
+        cr.return_value = "**Paper C**\n  DOI: 10.1000/cr\n  [Source: Crossref]"
+        pm.return_value = "**Paper D**\n  DOI: 10.1000/pm\n  [Source: Europe PMC]"
+        lib.return_value.get_document_by_doi.side_effect = by_doi
+        from server import search_papers
+        result = await search_papers("test query")
+    assert "full text on this machine" in result
+    assert "here.pdf" in result
+    assert "10.1000/ss" in result
+
+
+@pytest.mark.asyncio
+async def test_local_copy_note_survives_library_errors(monkeypatch):
+    monkeypatch.delenv("SCHOLARK_PDF_DIR", raising=False)
+    import server
+    with patch("server._get_library", side_effect=Exception("boom")):
+        # Indicators must never break the primary tool result
+        assert server._local_copy_note(["10.1/x"]) == ""

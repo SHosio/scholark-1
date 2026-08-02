@@ -95,6 +95,29 @@ def _pdf_dir() -> str | None:
     return os.environ.get("SCHOLARK_PDF_DIR") or None
 
 
+def _library_in_use() -> bool:
+    return bool(_pdf_dir()) or os.path.exists(
+        os.path.expanduser("~/.cache/scholark-1/library.db")
+    )
+
+
+def _local_copy_note(dois: list[str]) -> str:
+    """Lines marking DOIs held in the local PDF library. Never raises, never
+    interferes with the primary result."""
+    if not _library_in_use():
+        return ""
+    try:
+        lib = _get_library()
+        lines = []
+        for doi in dois:
+            doc = lib.get_document_by_doi(doi)
+            if doc:
+                lines.append(f"✓ full text on this machine at {doc['path']} (DOI {doi})")
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
 
 def _deduplicate_results(sections: list[str]) -> tuple[list[str], int]:
     """Remove duplicate papers across sections based on DOI.
@@ -184,12 +207,17 @@ async def search_papers(query: str, limit: int = 5) -> str:
 
     sections, dupes_removed = _deduplicate_results(list(results))
 
+    all_dois = re.findall(r"DOI: (10\.\S+)", "\n\n".join(sections))
+    local_note = _local_copy_note([d.rstrip(".,;").lower() for d in all_dois])
+
     note = (
         f"---\nNote: Results from {ALL_SOURCES}. "
         "These may not be exhaustive. Verify important references manually."
     )
     if dupes_removed:
         note += f"\n({dupes_removed} duplicate paper(s) removed across sources.)"
+    if local_note:
+        note += f"\n\nLocal library:\n{local_note}"
 
     sections.append(note)
     return "\n\n".join(sections)
@@ -219,11 +247,14 @@ async def fetch_paper_details(paper_id: str) -> str:
         cached = cache.get(f"paper_details:{normalized_id}")
         if cached:
             retraction = await _retraction_note(normalized_id)
-            return (
+            local_note = _local_copy_note([normalized_id])
+            result = (
                 cached
                 + f"\n\n{retraction}"
+                + (f"\n{local_note}" if local_note else "")
                 + "\n\n---\nNote: Cached result. Verify against the original publication."
             )
+            return result
 
     # Sequential fallback chain
     fallback_chain = [
@@ -248,6 +279,9 @@ async def fetch_paper_details(paper_id: str) -> str:
                 cache.put(f"paper_details:{normalized_id}", result, name)
                 retraction = await _retraction_note(normalized_id)
                 result = result + f"\n\n{retraction}"
+                local_note = _local_copy_note([normalized_id])
+                if local_note:
+                    result += f"\n{local_note}"
             fallback_note = " (fallback)" if name != "Semantic Scholar" else ""
             return (
                 result + f"\n\n---\nNote: Data from {name}{fallback_note}. Verify against the original publication."
