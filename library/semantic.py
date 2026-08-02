@@ -83,7 +83,7 @@ def hybrid_rerank(bm25_rows: list[dict], query: str, db, limit: int) -> list[dic
 
     bm25_by_id = {r["chunk_id"]: r for r in bm25_rows}
     bm25_norm = _minmax({r["chunk_id"]: r["score"] for r in bm25_rows})
-    cos_norm = _minmax({cid: cosine_scores[cid] for cid in
+    cos_norm = _minmax({cid: cosine_scores.get(cid, 0.0) for cid in
                         set(top_cosine) | set(bm25_by_id)})
 
     candidate_ids = set(bm25_by_id) | set(top_cosine)

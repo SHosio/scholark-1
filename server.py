@@ -515,7 +515,8 @@ async def enable_semantic_search() -> str:
 
     Use when the user wants better local PDF search (finds paraphrases,
     not just exact keywords). Downloads ~100MB on first use; installs to
-    ~/.cache/scholark-1/libs, outside the main environment. One-time setup.
+    ~/.cache/scholark-1/libs, outside the main environment. Re-run it after
+    indexing new PDFs to embed them too.
     """
     if lib_semantic.semantic_available():
         installed = True

@@ -66,6 +66,31 @@ def test_hybrid_rerank_blends_scores(db):
     assert ranked[0]["chunk_id"] == id2
 
 
+def test_hybrid_rerank_tolerates_missing_vector(db):
+    doc_id = db.upsert_document("/pdfs/a.pdf", "h", 1.0, "10.1/a", "T", 2020, "resolved")
+    db.replace_chunks(doc_id, [(1, "alpha text"), (2, "beta text")])
+    (id1, _), (id2, _) = db.iter_chunks()
+    # Only chunk 1 has a stored vector; chunk 2 is a newly indexed chunk
+    # that was never embedded (e.g. added after enable_semantic_search ran).
+    db.store_vector(id1, [1.0, 0.0])
+    bm25_rows = [
+        {"doc_id": 1, "path": "/pdfs/a.pdf", "doi": "10.1/a", "title": "T",
+         "year": 2020, "status": "resolved", "page": 1, "text": "alpha text",
+         "score": 1.0, "chunk_id": id1},
+        {"doc_id": 1, "path": "/pdfs/a.pdf", "doi": "10.1/a", "title": "T",
+         "year": 2020, "status": "resolved", "page": 2, "text": "beta text",
+         "score": 5.0, "chunk_id": id2},
+    ]
+    fake = _fake_fastembed({"query": [1.0, 0.0]})
+    with patch.dict(sys.modules, {"fastembed": fake}):
+        semantic._model = None
+        ranked = semantic.hybrid_rerank(bm25_rows, "query", db, limit=2)
+        semantic._model = None
+    ranked_ids = {row["chunk_id"] for row in ranked}
+    assert id1 in ranked_ids
+    assert id2 in ranked_ids  # vectorless chunk still competes, on BM25 alone
+
+
 def test_install_fastembed_invokes_uv():
     with patch("library.semantic.subprocess.run") as run:
         run.return_value = MagicMock(returncode=0, stdout="ok", stderr="")
