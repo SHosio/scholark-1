@@ -111,3 +111,56 @@ class LibraryDB:
             (doi.lower(), title, year, path),
         )
         self._conn.commit()
+
+    def replace_chunks(self, doc_id: int, chunks: list[tuple[int, str]]) -> None:
+        old_ids = [r[0] for r in self._conn.execute(
+            "SELECT id FROM chunks WHERE doc_id = ?", (doc_id,)
+        ).fetchall()]
+        for cid in old_ids:
+            self._conn.execute("DELETE FROM vectors WHERE chunk_id = ?", (cid,))
+            self._conn.execute(
+                "INSERT INTO chunks_fts(chunks_fts, rowid, text) "
+                "SELECT 'delete', id, text FROM chunks WHERE id = ?", (cid,)
+            )
+        self._conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+        for page, text in chunks:
+            cur = self._conn.execute(
+                "INSERT INTO chunks (doc_id, page, text) VALUES (?, ?, ?)",
+                (doc_id, page, text),
+            )
+            self._conn.execute(
+                "INSERT INTO chunks_fts(rowid, text) VALUES (?, ?)",
+                (cur.lastrowid, text),
+            )
+        self._conn.commit()
+
+    @staticmethod
+    def _fts_query(query: str) -> str:
+        # Sanitize: keep alphanumeric terms, quote each, OR them together.
+        # LLM callers reformulate freely, so lenient OR semantics fit best.
+        terms = [t for t in "".join(
+            c if c.isalnum() else " " for c in query
+        ).split() if t]
+        return " OR ".join(f'"{t}"' for t in terms)
+
+    def search_chunks(self, query: str, limit: int = 8) -> list[dict]:
+        fts = self._fts_query(query)
+        if not fts:
+            return []
+        rows = self._conn.execute(
+            "SELECT c.doc_id, d.path, d.doi, d.title, d.year, d.status, "
+            "       c.page, c.text, -bm25(chunks_fts) AS score "
+            "FROM chunks_fts "
+            "JOIN chunks c ON c.id = chunks_fts.rowid "
+            "JOIN documents d ON d.id = c.doc_id "
+            "WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+            (fts, limit),
+        ).fetchall()
+        keys = ("doc_id", "path", "doi", "title", "year", "status", "page", "text", "score")
+        return [dict(zip(keys, row)) for row in rows]
+
+    def chunk_count(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+
+    def iter_chunks(self) -> list[tuple[int, str]]:
+        return self._conn.execute("SELECT id, text FROM chunks ORDER BY id").fetchall()

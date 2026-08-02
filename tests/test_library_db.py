@@ -65,3 +65,58 @@ def test_set_document_doi(db):
 def test_upsert_invalid_status_raises_valueerror(db):
     with pytest.raises(ValueError, match="Invalid status"):
         db.upsert_document("/pdfs/a.pdf", "a", 1.0, None, None, None, "invalid_status")
+
+
+def _add_doc_with_chunks(db, path, doi, chunks):
+    doc_id = db.upsert_document(path, "h", 1.0, doi, "T", 2020,
+                                "resolved" if doi else "unresolved")
+    db.replace_chunks(doc_id, chunks)
+    return doc_id
+
+
+def test_replace_chunks_and_search(db):
+    _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a",
+                         [(1, "crowdsourcing platforms for behavioural research"),
+                          (2, "unrelated section about statistics")])
+    results = db.search_chunks("crowdsourcing")
+    assert len(results) == 1
+    assert results[0]["path"] == "/pdfs/a.pdf"
+    assert results[0]["page"] == 1
+    assert results[0]["doi"] == "10.1/a"
+    assert "crowdsourcing" in results[0]["text"]
+
+
+def test_replace_chunks_replaces_old(db):
+    doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "old topic zebra")])
+    db.replace_chunks(doc_id, [(1, "new topic quokka")])
+    assert db.search_chunks("zebra") == []
+    assert len(db.search_chunks("quokka")) == 1
+
+
+def test_search_multiword_query_is_lenient(db):
+    _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "large language models in education")])
+    # One matching term is enough (OR semantics)
+    assert len(db.search_chunks("education elephants")) == 1
+
+
+def test_search_special_characters_do_not_crash(db):
+    _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "some text")])
+    assert db.search_chunks('weird "query" AND (stuff) *') is not None
+
+
+def test_search_empty_index(db):
+    assert db.search_chunks("anything") == []
+
+
+def test_chunk_count_and_iter(db):
+    doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "aaa"), (2, "bbb")])
+    assert db.chunk_count() == 2
+    ids_texts = db.iter_chunks()
+    assert len(ids_texts) == 2
+    assert ids_texts[0][1] == "aaa"
+
+
+def test_delete_document_removes_chunks_from_search(db):
+    doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "findable zebra text")])
+    db.delete_document(doc_id)
+    assert db.search_chunks("zebra") == []
