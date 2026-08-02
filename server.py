@@ -8,6 +8,7 @@ All results should be manually verified.
 """
 
 import asyncio
+import os
 import re
 from dotenv import load_dotenv
 from fastmcp import FastMCP
@@ -16,6 +17,11 @@ load_dotenv()
 from apis import semantic_scholar, crossref, openalex, pubmed, unpaywall
 from apis.errors import SourceUnavailable
 from cache import CacheDB
+from library.db import LibraryDB
+from library.indexer import index_folder
+from library import ensure_libs_path
+
+ensure_libs_path()
 
 ALL_SOURCES = "Semantic Scholar, OpenAlex, Crossref, and Europe PMC"
 
@@ -64,6 +70,29 @@ def _get_cache() -> CacheDB:
     if _cache is None:
         _cache = CacheDB()
     return _cache
+
+
+# Lazy-initialized library — avoids creating SQLite DB on import (important for tests)
+_library: LibraryDB | None = None
+
+_NO_FOLDER_MSG = (
+    "No local PDF folder configured.\n\n"
+    "Add the folder to your .env:\n\n"
+    "  SCHOLARK_PDF_DIR=~/Documents/pdf-dump\n\n"
+    "Then run index_local_pdfs. All other Scholark tools work without this."
+)
+
+
+def _get_library() -> LibraryDB:
+    global _library
+    if _library is None:
+        _library = LibraryDB()
+    return _library
+
+
+def _pdf_dir() -> str | None:
+    # Read at call time, matching apis.contact_email behavior
+    return os.environ.get("SCHOLARK_PDF_DIR") or None
 
 
 
@@ -396,6 +425,104 @@ async def find_open_access(doi: str) -> str:
             )
         return f"Could not check open access for DOI '{normalized}'. {e.reason}"
 
+
+@mcp.tool()
+async def index_local_pdfs() -> str:
+    """Index (or re-index) the user's local PDF folder for full-text search.
+
+    Use when the user asks to index, refresh, or set up their local PDF
+    library. Incremental: only new or changed files are processed. Each PDF
+    is resolved to a DOI where possible (printed DOI, arXiv ID, or Crossref
+    title lookup) so search results stay citable.
+    """
+    folder = _pdf_dir()
+    if not folder:
+        return _NO_FOLDER_MSG
+
+    stats = await index_folder(folder, _get_library())
+    if "error" in stats:
+        return f"Could not index: {stats['error']}\nCheck SCHOLARK_PDF_DIR in your .env."
+
+    lines = [
+        f"Indexed {folder}:",
+        f"  {stats['new']} new, {stats['updated']} updated, "
+        f"{stats['unchanged']} unchanged, {stats['removed']} removed",
+        f"  {stats['resolved']} newly resolved to DOIs",
+    ]
+    if stats["unresolved"]:
+        lines.append(
+            f"  {len(stats['unresolved'])} unresolved (no DOI found): "
+            + ", ".join(stats["unresolved"][:10])
+        )
+        lines.append("  Use resolve_local_pdf to attach a DOI manually.")
+    if stats["pending"]:
+        lines.append(
+            f"  {len(stats['pending'])} pending (Crossref unavailable, will retry): "
+            + ", ".join(stats["pending"][:10])
+        )
+    if stats["skipped"]:
+        lines.append(
+            f"  {len(stats['skipped'])} skipped (no text layer or unreadable, OCR "
+            "not supported): " + ", ".join(stats["skipped"][:10])
+        )
+    for name, doi in stats["retracted"]:
+        lines.append(
+            f"\n⚠ RETRACTION ALERT: {name} (DOI {doi}) is marked RETRACTED by "
+            "OpenAlex. Do not cite it as valid evidence."
+        )
+    lines.append("\n[Source: Local library]")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def search_local_pdfs(query: str, limit: int = 8) -> str:
+    """Search the full text of the user's local PDF library.
+
+    Use when the user asks about papers they have on disk, their own PDF
+    collection, or wants passages from papers they already downloaded.
+    Returns matching text chunks with page numbers and, where resolved,
+    the DOI and citation key. Synthesis is the caller's job.
+
+    Args:
+        query: Search terms (keyword-oriented; try reformulations on a miss)
+        limit: Max chunks to return (default 8)
+    """
+    folder = _pdf_dir()
+    if not folder:
+        return _NO_FOLDER_MSG
+
+    lib = _get_library()
+    if lib.chunk_count() == 0:
+        return "The local library index is empty. Run index_local_pdfs first."
+
+    rows = lib.search_chunks(query, limit=limit)
+    if not rows:
+        return (
+            f"No local matches for '{query}'. Try different keywords, or "
+            "re-run index_local_pdfs if the folder changed."
+        )
+
+    sections = []
+    for row in rows:
+        name = os.path.basename(row["path"])
+        header = f"[Source: Local library, {name}, p. {row['page']}]"
+        if row["doi"]:
+            ident = f"DOI: {row['doi']}"
+            if row["title"]:
+                ident += f" | {row['title']}"
+            if row["year"]:
+                ident += f" ({row['year']})"
+        else:
+            ident = "⚠ unresolved identity — cite by filename only, or use resolve_local_pdf"
+        sections.append(f"{header}\n{ident}\n---\n{row['text']}")
+
+    note = (
+        "---\nNote: Local library results (BM25 keyword search). Chunks are "
+        "excerpts; verify context in the full PDF. Use doi_to_bibtex for "
+        "citation entries of resolved papers."
+    )
+    sections.append(note)
+    return "\n\n".join(sections)
 
 
 def main():
