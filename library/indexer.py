@@ -43,7 +43,7 @@ async def index_folder(folder: str, db: LibraryDB) -> dict:
             stats["removed"] += 1
 
     for path in pdf_paths:
-        name = os.path.basename(path)
+        name = os.path.relpath(path, folder)
         mtime = os.path.getmtime(path)
         existing = db.get_document_by_path(path)
 

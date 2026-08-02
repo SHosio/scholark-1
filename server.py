@@ -557,7 +557,7 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
     Use when the user asks about papers they have on disk, their own PDF
     collection, or wants passages from papers they already downloaded.
     Returns matching text chunks with page numbers and, where resolved,
-    the DOI and citation key. Synthesis is the caller's job.
+    the DOI. Synthesis is the caller's job.
 
     Args:
         query: Search terms (keyword-oriented; try reformulations on a miss)
@@ -633,13 +633,29 @@ async def resolve_local_pdf(filename: str, doi: str) -> str:
         return f"'{doi}' does not look like a valid DOI (expected 10.xxxx/...)."
 
     lib = _get_library()
-    path = os.path.join(os.path.expanduser(folder), filename)
+    expanded_folder = os.path.expanduser(folder)
+    path = os.path.join(expanded_folder, filename)
     doc = lib.get_document_by_path(path)
     if doc is None:
-        return (
-            f"'{filename}' is not in the index. Run index_local_pdfs first, "
-            "and use the filename exactly as it was reported there."
-        )
+        matches = lib.find_documents_by_basename(filename)
+        if len(matches) == 1:
+            doc = matches[0]
+            path = doc["path"]
+        elif len(matches) > 1:
+            rels = sorted(
+                os.path.relpath(m["path"], expanded_folder) for m in matches
+            )
+            return (
+                f"Multiple indexed files are named '{filename}':\n  "
+                + "\n  ".join(rels)
+                + "\n\nUse the more specific relative path, as reported by "
+                "index_local_pdfs."
+            )
+        else:
+            return (
+                f"'{filename}' is not in the index. Run index_local_pdfs first, "
+                "and use the filename exactly as it was reported there."
+            )
 
     # Verify the DOI exists and pull title/year for the index
     title, year = None, None

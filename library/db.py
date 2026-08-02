@@ -76,6 +76,13 @@ class LibraryDB:
         ).fetchone()
         return self._row_to_doc(row) if row else None
 
+    def find_documents_by_basename(self, name: str) -> list[dict]:
+        rows = self._conn.execute(
+            f"SELECT {', '.join(_DOC_KEYS)} FROM documents WHERE path LIKE '%/' || ?",
+            (name,),
+        ).fetchall()
+        return [self._row_to_doc(row) for row in rows]
+
     def delete_document(self, doc_id) -> None:
         chunk_ids = [r[0] for r in self._conn.execute(
             "SELECT id FROM chunks WHERE doc_id = ?", (doc_id,)

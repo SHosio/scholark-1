@@ -1,3 +1,4 @@
+import os
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -99,9 +100,51 @@ async def test_resolve_local_pdf_unknown_file(monkeypatch, tmp_path):
     _mk_env(monkeypatch, tmp_path)
     with patch("server._get_library") as lib:
         lib.return_value.get_document_by_path.return_value = None
+        lib.return_value.find_documents_by_basename.return_value = []
         from server import resolve_local_pdf
         result = await resolve_local_pdf("nope.pdf", "10.5555/x")
     assert "not in the index" in result.lower()
+
+
+@pytest.mark.asyncio
+async def test_resolve_local_pdf_basename_fallback(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    doc = {"id": 1, "path": str(tmp_path / "sub" / "mystery.pdf"), "hash": "h",
+           "mtime": 1.0, "doi": None, "title": None, "year": None,
+           "status": "unresolved"}
+    with patch("server._get_library") as lib, \
+         patch("apis.crossref.get_paper_details", new_callable=AsyncMock) as details, \
+         patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr:
+        lib.return_value.get_document_by_path.return_value = None
+        lib.return_value.find_documents_by_basename.return_value = [doc]
+        details.return_value = "**Found Paper**\n  Year: 2018\n  [Source: Crossref]"
+        retr.return_value = False
+        from server import resolve_local_pdf
+        result = await resolve_local_pdf("mystery.pdf", "10.5555/found")
+    lib.return_value.find_documents_by_basename.assert_called_once_with("mystery.pdf")
+    lib.return_value.set_document_doi.assert_called_once_with(
+        doc["path"], "10.5555/found", "Found Paper", 2018
+    )
+    assert "10.5555/found" in result
+
+
+@pytest.mark.asyncio
+async def test_resolve_local_pdf_basename_ambiguous(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    doc_a = {"id": 1, "path": str(tmp_path / "a" / "mystery.pdf"), "hash": "h",
+             "mtime": 1.0, "doi": None, "title": None, "year": None,
+             "status": "unresolved"}
+    doc_b = {"id": 2, "path": str(tmp_path / "b" / "mystery.pdf"), "hash": "h",
+             "mtime": 1.0, "doi": None, "title": None, "year": None,
+             "status": "unresolved"}
+    with patch("server._get_library") as lib:
+        lib.return_value.get_document_by_path.return_value = None
+        lib.return_value.find_documents_by_basename.return_value = [doc_a, doc_b]
+        from server import resolve_local_pdf
+        result = await resolve_local_pdf("mystery.pdf", "10.5555/found")
+    assert os.path.join("a", "mystery.pdf") in result
+    assert os.path.join("b", "mystery.pdf") in result
+    lib.return_value.set_document_doi.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -137,7 +180,8 @@ async def test_fetch_paper_details_shows_local_copy(monkeypatch, tmp_path):
     with patch("apis.semantic_scholar.get_paper_details", new_callable=AsyncMock) as ss, \
          patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr, \
          patch("server._get_cache") as cache, \
-         patch("server._get_library") as lib:
+         patch("server._get_library") as lib, \
+         patch("server._library_in_use", return_value=True):
         cache.return_value.get.return_value = None
         ss.return_value = "**Test Paper**\n  [Source: Semantic Scholar]"
         retr.return_value = False
@@ -178,7 +222,8 @@ async def test_search_papers_lists_local_copies(monkeypatch, tmp_path):
          patch("apis.openalex.search", new_callable=AsyncMock) as oa, \
          patch("apis.crossref.search", new_callable=AsyncMock) as cr, \
          patch("apis.pubmed.search", new_callable=AsyncMock) as pm, \
-         patch("server._get_library") as lib:
+         patch("server._get_library") as lib, \
+         patch("server._library_in_use", return_value=True):
         ss.return_value = "**Paper A**\n  DOI: 10.1000/ss\n  [Source: Semantic Scholar]"
         oa.return_value = "**Paper B**\n  DOI: 10.1000/oa\n  [Source: OpenAlex]"
         cr.return_value = "**Paper C**\n  DOI: 10.1000/cr\n  [Source: Crossref]"

@@ -2,6 +2,17 @@ import pytest
 import pymupdf
 
 
+@pytest.fixture(autouse=True)
+def _hermetic_library_defaults(monkeypatch):
+    """Keep tests isolated from any real ~/.cache/scholark-1 state on the
+    machine running them. Tests that need semantic search on, or the
+    library actually in use, patch these names explicitly inside a `with
+    patch(...)` block, which overrides this default for its duration."""
+    import server
+    monkeypatch.setattr(server.lib_semantic, "semantic_available", lambda: False)
+    monkeypatch.setattr(server, "_library_in_use", lambda: False)
+
+
 @pytest.fixture
 def make_pdf(tmp_path):
     """Factory for fixture PDFs. pages is a list of pages; each page is a

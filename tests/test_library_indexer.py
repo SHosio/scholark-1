@@ -84,6 +84,17 @@ async def test_index_unresolved_pdf_still_searchable(db, make_pdf, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_index_unresolved_pdf_in_subfolder_reports_relative_path(db, make_pdf, tmp_path):
+    os.makedirs(str(tmp_path / "sub"), exist_ok=True)
+    make_pdf("sub/mystery.pdf", [[("Untitled Scribbles", 20),
+                                   ("findable quokka content " * 20, 10)]])
+    with patch("library.identify.crossref.query_bibliographic", new_callable=AsyncMock) as q:
+        q.return_value = []
+        stats = await index_folder(str(tmp_path), db)
+    assert stats["unresolved"] == [os.path.join("sub", "mystery.pdf")]
+
+
+@pytest.mark.asyncio
 async def test_index_nonexistent_folder(db):
     stats = await index_folder("/definitely/not/a/folder", db)
     assert stats.get("error")
