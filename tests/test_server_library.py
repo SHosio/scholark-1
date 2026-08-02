@@ -7,6 +7,10 @@ def _mk_env(monkeypatch, tmp_path):
     monkeypatch.setenv("SCHOLARK_PDF_DIR", str(tmp_path))
 
 
+_ZERO_STATS = {"new": 0, "updated": 0, "unchanged": 0, "removed": 0, "skipped": [],
+               "resolved": 0, "unresolved": [], "pending": [], "retracted": []}
+
+
 @pytest.mark.asyncio
 async def test_index_local_pdfs_no_folder_configured(monkeypatch):
     monkeypatch.delenv("SCHOLARK_PDF_DIR", raising=False)
@@ -53,7 +57,9 @@ async def test_search_local_pdfs_formats_results(monkeypatch, tmp_path):
          "title": None, "year": None, "status": "unresolved", "page": 2,
          "text": "another chunk", "score": 1.1},
     ]
-    with patch("server._get_library") as lib:
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib:
+        idx.return_value = dict(_ZERO_STATS)
         lib.return_value.search_chunks.return_value = rows
         lib.return_value.chunk_count.return_value = 10
         from server import search_local_pdfs
@@ -66,14 +72,17 @@ async def test_search_local_pdfs_formats_results(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_search_local_pdfs_empty_index_hints_indexing(monkeypatch, tmp_path):
+async def test_search_local_pdfs_empty_folder_message(monkeypatch, tmp_path):
     _mk_env(monkeypatch, tmp_path)
-    with patch("server._get_library") as lib:
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib:
+        idx.return_value = dict(_ZERO_STATS)
         lib.return_value.search_chunks.return_value = []
         lib.return_value.chunk_count.return_value = 0
         from server import search_local_pdfs
         result = await search_local_pdfs("anything")
-    assert "index_local_pdfs" in result
+    assert "No searchable PDFs found" in result
+    assert str(tmp_path) in result
 
 
 @pytest.mark.asyncio
@@ -251,8 +260,10 @@ async def test_search_local_pdfs_advertises_semantic_when_off(monkeypatch, tmp_p
     rows = [{"doc_id": 1, "path": str(tmp_path / "a.pdf"), "doi": "10.1/a",
              "title": "T", "year": 2020, "status": "resolved", "page": 1,
              "text": "chunk", "score": 1.0, "chunk_id": 1}]
-    with patch("server._get_library") as lib, \
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib, \
          patch("server.lib_semantic.semantic_available", return_value=False):
+        idx.return_value = dict(_ZERO_STATS)
         lib.return_value.search_chunks.return_value = rows
         lib.return_value.chunk_count.return_value = 5
         from server import search_local_pdfs
@@ -287,3 +298,93 @@ async def test_enable_semantic_search_embeds_only_missing(monkeypatch, tmp_path)
         result = await enable_semantic_search()
     lib.return_value.store_vector.assert_called_once_with(2, [0.1] * 4)
     assert "1" in result
+
+
+@pytest.mark.asyncio
+async def test_search_auto_indexes_before_searching(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    rows = [{"doc_id": 1, "path": str(tmp_path / "a.pdf"), "doi": "10.1/a",
+             "title": "T", "year": 2020, "status": "resolved", "page": 1,
+             "text": "chunk", "score": 1.0, "chunk_id": 1}]
+    stats = {**_ZERO_STATS, "new": 3, "removed": 1, "unresolved": ["m.pdf"]}
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib:
+        idx.return_value = stats
+        lib.return_value.search_chunks.return_value = rows
+        lib.return_value.chunk_count.return_value = 5
+        from server import search_local_pdfs
+        result = await search_local_pdfs("chunk")
+    idx.assert_awaited_once()
+    assert "Auto-indexed first: 3 new, 0 updated, 1 removed" in result
+    assert "m.pdf" in result
+
+
+@pytest.mark.asyncio
+async def test_search_silent_when_unchanged(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    rows = [{"doc_id": 1, "path": str(tmp_path / "a.pdf"), "doi": "10.1/a",
+             "title": "T", "year": 2020, "status": "resolved", "page": 1,
+             "text": "chunk", "score": 1.0, "chunk_id": 1}]
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib:
+        idx.return_value = dict(_ZERO_STATS)
+        lib.return_value.search_chunks.return_value = rows
+        lib.return_value.chunk_count.return_value = 5
+        from server import search_local_pdfs
+        result = await search_local_pdfs("chunk")
+    assert "Auto-indexed" not in result
+
+
+@pytest.mark.asyncio
+async def test_search_surfaces_retraction_from_auto_run(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    rows = [{"doc_id": 1, "path": str(tmp_path / "a.pdf"), "doi": "10.1/a",
+             "title": "T", "year": 2020, "status": "resolved", "page": 1,
+             "text": "chunk", "score": 1.0, "chunk_id": 1}]
+    stats = {**_ZERO_STATS, "new": 1, "retracted": [("bad.pdf", "10.5555/bad")]}
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib:
+        idx.return_value = stats
+        lib.return_value.search_chunks.return_value = rows
+        lib.return_value.chunk_count.return_value = 5
+        from server import search_local_pdfs
+        result = await search_local_pdfs("chunk")
+    assert "RETRACTION ALERT" in result
+    assert "10.5555/bad" in result
+
+
+@pytest.mark.asyncio
+async def test_search_survives_auto_index_failure(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    rows = [{"doc_id": 1, "path": str(tmp_path / "a.pdf"), "doi": "10.1/a",
+             "title": "T", "year": 2020, "status": "resolved", "page": 1,
+             "text": "chunk", "score": 1.0, "chunk_id": 1}]
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib:
+        idx.side_effect = RuntimeError("disk exploded")
+        lib.return_value.search_chunks.return_value = rows
+        lib.return_value.chunk_count.return_value = 5
+        from server import search_local_pdfs
+        result = await search_local_pdfs("chunk")
+    assert "Auto-index failed" in result
+    assert "chunk" in result
+
+
+@pytest.mark.asyncio
+async def test_search_auto_embeds_missing_vectors_when_semantic_on(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    rows = [{"doc_id": 1, "path": str(tmp_path / "a.pdf"), "doi": "10.1/a",
+             "title": "T", "year": 2020, "status": "resolved", "page": 1,
+             "text": "chunk", "score": 1.0, "chunk_id": 1}]
+    with patch("server.index_folder", new_callable=AsyncMock) as idx, \
+         patch("server._get_library") as lib, \
+         patch("server.lib_semantic.semantic_available", return_value=True), \
+         patch("server.lib_semantic.hybrid_rerank", side_effect=lambda r, q, d, limit: r[:limit]), \
+         patch("server._embed_missing_chunks") as embed:
+        idx.return_value = {**_ZERO_STATS, "new": 1}
+        lib.return_value.search_chunks.return_value = rows
+        lib.return_value.chunk_count.return_value = 5
+        lib.return_value.vector_count.return_value = 4
+        from server import search_local_pdfs
+        await search_local_pdfs("chunk")
+    embed.assert_called_once()

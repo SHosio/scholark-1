@@ -560,8 +560,9 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
 
     Use when the user asks about papers they have on disk, their own PDF
     collection, or wants passages from papers they already downloaded.
-    Returns matching text chunks with page numbers and, where resolved,
-    the DOI. Synthesis is the caller's job.
+    The index is kept in sync automatically before each search. Returns
+    matching text chunks with page numbers and, where resolved, the DOI.
+    Synthesis is the caller's job.
 
     Args:
         query: Search terms (keyword-oriented; try reformulations on a miss)
@@ -572,16 +573,45 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
         return _NO_FOLDER_MSG
 
     lib = _get_library()
+
+    # Keep the index in sync automatically; a failure must never block search.
+    prefix_lines: list[str] = []
+    try:
+        stats = await index_folder(folder, lib)
+        if "error" in stats:
+            prefix_lines.append(
+                f"Auto-index failed ({stats['error']}); searching the existing index."
+            )
+        else:
+            changed = stats["new"] + stats["updated"] + stats["removed"]
+            if changed:
+                prefix_lines.append(
+                    f"(Auto-indexed first: {stats['new']} new, {stats['updated']} "
+                    f"updated, {stats['removed']} removed.)"
+                )
+                if stats["unresolved"]:
+                    prefix_lines.append(
+                        "New unresolved files (no DOI found): "
+                        + ", ".join(stats["unresolved"][:10])
+                        + ". Use resolve_local_pdf to attach DOIs."
+                    )
+            for fname, doi in stats["retracted"]:
+                prefix_lines.append(
+                    f"⚠ RETRACTION ALERT: {fname} (DOI {doi}) is marked RETRACTED "
+                    "by OpenAlex. Do not cite it as valid evidence."
+                )
+            if lib_semantic.semantic_available() and lib.vector_count() > 0:
+                _embed_missing_chunks(lib)
+    except Exception as e:
+        prefix_lines.append(f"Auto-index failed ({e}); searching the existing index.")
+
     if lib.chunk_count() == 0:
-        return "The local library index is empty. Run index_local_pdfs first."
+        return f"No searchable PDFs found in {folder}. Drop PDFs there and search again."
 
     rows = lib.search_chunks(query, limit=max(limit, 30))
     semantic_on = lib_semantic.semantic_available() and lib.vector_count() > 0
     if not rows:
-        return (
-            f"No local matches for '{query}'. Try different keywords, or "
-            "re-run index_local_pdfs if the folder changed."
-        )
+        return f"No local matches for '{query}'. Try different keywords."
     if semantic_on:
         rows = lib_semantic.hybrid_rerank(rows, query, lib, limit=limit)
     else:
@@ -613,7 +643,10 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
             "(one-time ~100MB install)."
         )
     sections.append(note)
-    return "\n\n".join(sections)
+    body = "\n\n".join(sections)
+    if prefix_lines:
+        body = "\n".join(prefix_lines) + "\n\n" + body
+    return body
 
 
 @mcp.tool()
