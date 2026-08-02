@@ -1,0 +1,109 @@
+"""SQLite storage for the local PDF library: documents, chunks, FTS5, vectors."""
+
+import os
+import sqlite3
+from pathlib import Path
+
+_DEFAULT_PATH = os.path.expanduser("~/.cache/scholark-1/library.db")
+
+_DOC_KEYS = ("id", "path", "hash", "mtime", "doi", "title", "year", "status")
+
+
+class LibraryDB:
+    def __init__(self, db_path: str = _DEFAULT_PATH):
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(db_path)
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS documents (
+              id INTEGER PRIMARY KEY,
+              path TEXT UNIQUE NOT NULL,
+              hash TEXT NOT NULL,
+              mtime REAL NOT NULL,
+              doi TEXT,
+              title TEXT,
+              year INTEGER,
+              status TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS chunks (
+              id INTEGER PRIMARY KEY,
+              doc_id INTEGER NOT NULL REFERENCES documents(id),
+              page INTEGER NOT NULL,
+              text TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+              text, content='chunks', content_rowid='id'
+            );
+            CREATE TABLE IF NOT EXISTS vectors (
+              chunk_id INTEGER PRIMARY KEY REFERENCES chunks(id),
+              embedding BLOB NOT NULL
+            );
+            """
+        )
+        self._conn.commit()
+
+    def _row_to_doc(self, row) -> dict:
+        return dict(zip(_DOC_KEYS, row))
+
+    def upsert_document(self, path, file_hash, mtime, doi, title, year, status) -> int:
+        doi_norm = doi.lower() if doi else None
+        self._conn.execute(
+            "INSERT INTO documents (path, hash, mtime, doi, title, year, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(path) DO UPDATE SET hash=excluded.hash, mtime=excluded.mtime, "
+            "doi=excluded.doi, title=excluded.title, year=excluded.year, status=excluded.status",
+            (path, file_hash, mtime, doi_norm, title, year, status),
+        )
+        self._conn.commit()
+        return self._conn.execute(
+            "SELECT id FROM documents WHERE path = ?", (path,)
+        ).fetchone()[0]
+
+    def get_document_by_path(self, path) -> dict | None:
+        row = self._conn.execute(
+            f"SELECT {', '.join(_DOC_KEYS)} FROM documents WHERE path = ?", (path,)
+        ).fetchone()
+        return self._row_to_doc(row) if row else None
+
+    def get_document_by_doi(self, doi) -> dict | None:
+        row = self._conn.execute(
+            f"SELECT {', '.join(_DOC_KEYS)} FROM documents WHERE doi = ?", (doi.lower(),)
+        ).fetchone()
+        return self._row_to_doc(row) if row else None
+
+    def delete_document(self, doc_id) -> None:
+        chunk_ids = [r[0] for r in self._conn.execute(
+            "SELECT id FROM chunks WHERE doc_id = ?", (doc_id,)
+        ).fetchall()]
+        for cid in chunk_ids:
+            self._conn.execute("DELETE FROM vectors WHERE chunk_id = ?", (cid,))
+            self._conn.execute(
+                "INSERT INTO chunks_fts(chunks_fts, rowid, text) "
+                "SELECT 'delete', id, text FROM chunks WHERE id = ?", (cid,)
+            )
+        self._conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+        self._conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+        self._conn.commit()
+
+    def all_paths(self) -> list[str]:
+        return [r[0] for r in self._conn.execute("SELECT path FROM documents").fetchall()]
+
+    def stats(self) -> dict:
+        counts = dict(self._conn.execute(
+            "SELECT status, COUNT(*) FROM documents GROUP BY status"
+        ).fetchall())
+        return {
+            "total": sum(counts.values()),
+            "resolved": counts.get("resolved", 0),
+            "unresolved": counts.get("unresolved", 0),
+            "pending_resolution": counts.get("pending_resolution", 0),
+            "skipped": counts.get("skipped", 0),
+        }
+
+    def set_document_doi(self, path, doi, title, year) -> None:
+        self._conn.execute(
+            "UPDATE documents SET doi = ?, title = ?, year = ?, status = 'resolved' "
+            "WHERE path = ?",
+            (doi.lower(), title, year, path),
+        )
+        self._conn.commit()
