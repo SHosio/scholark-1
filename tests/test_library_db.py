@@ -120,3 +120,14 @@ def test_delete_document_removes_chunks_from_search(db):
     doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "findable zebra text")])
     db.delete_document(doc_id)
     assert db.search_chunks("zebra") == []
+
+
+def test_store_and_load_vectors(db):
+    doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "aaa")])
+    chunk_id = db.iter_chunks()[0][0]
+    db.store_vector(chunk_id, [0.1, 0.2, 0.3])
+    vectors = db.load_vectors()
+    assert len(vectors) == 1
+    assert vectors[0][0] == chunk_id
+    assert vectors[0][1] == pytest.approx([0.1, 0.2, 0.3])
+    assert db.vector_count() == 1

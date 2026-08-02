@@ -20,6 +20,7 @@ from cache import CacheDB
 from library.db import LibraryDB
 from library.indexer import index_folder
 from library import ensure_libs_path
+from library import semantic as lib_semantic
 
 ensure_libs_path()
 
@@ -509,6 +510,40 @@ async def index_local_pdfs() -> str:
 
 
 @mcp.tool()
+async def enable_semantic_search() -> str:
+    """Install fastembed and embed the local library for semantic search.
+
+    Use when the user wants better local PDF search (finds paraphrases,
+    not just exact keywords). Downloads ~100MB on first use; installs to
+    ~/.cache/scholark-1/libs, outside the main environment. One-time setup.
+    """
+    if lib_semantic.semantic_available():
+        installed = True
+        msg = "fastembed already installed."
+    else:
+        installed, msg = lib_semantic.install_fastembed()
+    if not installed:
+        return f"Could not enable semantic search. {msg}"
+
+    lib = _get_library()
+    chunks = lib.iter_chunks()
+    if not chunks:
+        return f"{msg}\nThe index is empty; run index_local_pdfs, then search normally."
+
+    todo = [c for c in chunks]
+    for start in range(0, len(todo), 64):
+        batch = todo[start : start + 64]
+        vectors = lib_semantic.embed_texts([text for _, text in batch])
+        for (chunk_id, _), vec in zip(batch, vectors):
+            lib.store_vector(chunk_id, vec)
+
+    return (
+        f"{msg}\nEmbedded {len(todo)} chunks. search_local_pdfs now uses "
+        "hybrid keyword + semantic ranking.\n\n[Source: Local library]"
+    )
+
+
+@mcp.tool()
 async def search_local_pdfs(query: str, limit: int = 8) -> str:
     """Search the full text of the user's local PDF library.
 
@@ -529,12 +564,17 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
     if lib.chunk_count() == 0:
         return "The local library index is empty. Run index_local_pdfs first."
 
-    rows = lib.search_chunks(query, limit=limit)
+    rows = lib.search_chunks(query, limit=max(limit, 30))
+    semantic_on = lib_semantic.semantic_available() and lib.vector_count() > 0
     if not rows:
         return (
             f"No local matches for '{query}'. Try different keywords, or "
             "re-run index_local_pdfs if the folder changed."
         )
+    if semantic_on:
+        rows = lib_semantic.hybrid_rerank(rows, query, lib, limit=limit)
+    else:
+        rows = rows[:limit]
 
     sections = []
     for row in rows:
@@ -550,11 +590,17 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
             ident = "⚠ unresolved identity — cite by filename only, or use resolve_local_pdf"
         sections.append(f"{header}\n{ident}\n---\n{row['text']}")
 
+    mode = "hybrid keyword + semantic" if semantic_on else "BM25 keyword"
     note = (
-        "---\nNote: Local library results (BM25 keyword search). Chunks are "
+        f"---\nNote: Local library results ({mode} search). Chunks are "
         "excerpts; verify context in the full PDF. Use doi_to_bibtex for "
         "citation entries of resolved papers."
     )
+    if not semantic_on:
+        note += (
+            "\nTip: enable_semantic_search adds meaning-based matching "
+            "(one-time ~100MB install)."
+        )
     sections.append(note)
     return "\n\n".join(sections)
 

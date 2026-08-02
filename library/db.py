@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import struct
 from pathlib import Path
 
 _DEFAULT_PATH = os.path.expanduser("~/.cache/scholark-1/library.db")
@@ -149,14 +150,15 @@ class LibraryDB:
             return []
         rows = self._conn.execute(
             "SELECT c.doc_id, d.path, d.doi, d.title, d.year, d.status, "
-            "       c.page, c.text, -bm25(chunks_fts) AS score "
+            "       c.page, c.text, -bm25(chunks_fts) AS score, c.id AS chunk_id "
             "FROM chunks_fts "
             "JOIN chunks c ON c.id = chunks_fts.rowid "
             "JOIN documents d ON d.id = c.doc_id "
             "WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
             (fts, limit),
         ).fetchall()
-        keys = ("doc_id", "path", "doi", "title", "year", "status", "page", "text", "score")
+        keys = ("doc_id", "path", "doi", "title", "year", "status", "page", "text",
+                "score", "chunk_id")
         return [dict(zip(keys, row)) for row in rows]
 
     def chunk_count(self) -> int:
@@ -164,3 +166,37 @@ class LibraryDB:
 
     def iter_chunks(self) -> list[tuple[int, str]]:
         return self._conn.execute("SELECT id, text FROM chunks ORDER BY id").fetchall()
+
+    def store_vector(self, chunk_id: int, vector: list[float]) -> None:
+        blob = struct.pack(f"{len(vector)}f", *vector)
+        self._conn.execute(
+            "INSERT OR REPLACE INTO vectors (chunk_id, embedding) VALUES (?, ?)",
+            (chunk_id, blob),
+        )
+        self._conn.commit()
+
+    def load_vectors(self) -> list[tuple[int, list[float]]]:
+        rows = self._conn.execute(
+            "SELECT chunk_id, embedding FROM vectors ORDER BY chunk_id"
+        ).fetchall()
+        out = []
+        for chunk_id, blob in rows:
+            n = len(blob) // 4
+            out.append((chunk_id, list(struct.unpack(f"{n}f", blob))))
+        return out
+
+    def vector_count(self) -> int:
+        return self._conn.execute("SELECT COUNT(*) FROM vectors").fetchone()[0]
+
+    def get_chunk_row(self, chunk_id: int) -> dict | None:
+        row = self._conn.execute(
+            "SELECT c.doc_id, d.path, d.doi, d.title, d.year, d.status, "
+            "       c.page, c.text, 0.0, c.id "
+            "FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE c.id = ?",
+            (chunk_id,),
+        ).fetchone()
+        if not row:
+            return None
+        keys = ("doc_id", "path", "doi", "title", "year", "status",
+                "page", "text", "score", "chunk_id")
+        return dict(zip(keys, row))

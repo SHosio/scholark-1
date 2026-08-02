@@ -198,3 +198,32 @@ async def test_local_copy_note_survives_library_errors(monkeypatch):
     with patch("server._get_library", side_effect=Exception("boom")):
         # Indicators must never break the primary tool result
         assert server._local_copy_note(["10.1/x"]) == ""
+
+
+@pytest.mark.asyncio
+async def test_search_local_pdfs_advertises_semantic_when_off(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    rows = [{"doc_id": 1, "path": str(tmp_path / "a.pdf"), "doi": "10.1/a",
+             "title": "T", "year": 2020, "status": "resolved", "page": 1,
+             "text": "chunk", "score": 1.0, "chunk_id": 1}]
+    with patch("server._get_library") as lib, \
+         patch("server.lib_semantic.semantic_available", return_value=False):
+        lib.return_value.search_chunks.return_value = rows
+        lib.return_value.chunk_count.return_value = 5
+        from server import search_local_pdfs
+        result = await search_local_pdfs("chunk")
+    assert "enable_semantic_search" in result
+
+
+@pytest.mark.asyncio
+async def test_enable_semantic_search_installs_and_embeds(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    with patch("server.lib_semantic.semantic_available", return_value=False), \
+         patch("server.lib_semantic.install_fastembed", return_value=(True, "installed")), \
+         patch("server.lib_semantic.embed_texts", side_effect=lambda ts: [[0.1] * 4 for _ in ts]), \
+         patch("server._get_library") as lib:
+        lib.return_value.iter_chunks.return_value = [(1, "aaa"), (2, "bbb")]
+        from server import enable_semantic_search
+        result = await enable_semantic_search()
+    assert "2 chunks" in result
+    assert lib.return_value.store_vector.call_count == 2
