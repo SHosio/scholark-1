@@ -139,7 +139,6 @@ def _embed_missing_chunks(lib: LibraryDB) -> int:
     return len(todo)
 
 
-
 def _deduplicate_results(sections: list[str]) -> tuple[list[str], int]:
     """Remove duplicate papers across sections based on DOI.
 
@@ -608,18 +607,27 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
                     f"⚠ RETRACTION ALERT: {fname} (DOI {doi}) is marked RETRACTED "
                     "by OpenAlex. Do not cite it as valid evidence."
                 )
-            if lib_semantic.semantic_available() and lib.vector_count() > 0:
-                _embed_missing_chunks(lib)
     except Exception as e:
         prefix_lines.append(f"Auto-index failed ({e}); searching the existing index.")
 
+    # Auto-embed is a best-effort add-on to keyword search, not a prerequisite
+    # for it; a failure here must be labeled distinctly from an indexing failure.
+    if lib_semantic.semantic_available():
+        try:
+            _embed_missing_chunks(lib)
+        except Exception as e:
+            prefix_lines.append(f"Auto-embed failed ({e}); keyword search unaffected.")
+
+    def _with_prefix(text: str) -> str:
+        return ("\n".join(prefix_lines) + "\n\n" + text) if prefix_lines else text
+
     if lib.chunk_count() == 0:
-        return f"No searchable PDFs found in {folder}. Drop PDFs there and search again."
+        return _with_prefix(f"No searchable PDFs in the index for {folder}.")
 
     rows = lib.search_chunks(query, limit=max(limit, 30))
     semantic_on = lib_semantic.semantic_available() and lib.vector_count() > 0
     if not rows:
-        return f"No local matches for '{query}'. Try different keywords."
+        return _with_prefix(f"No local matches for '{query}'. Try different keywords.")
     if semantic_on:
         rows = lib_semantic.hybrid_rerank(rows, query, lib, limit=limit)
     else:
@@ -652,9 +660,7 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
         )
     sections.append(note)
     body = "\n\n".join(sections)
-    if prefix_lines:
-        body = "\n".join(prefix_lines) + "\n\n" + body
-    return body
+    return _with_prefix(body)
 
 
 @mcp.tool()
