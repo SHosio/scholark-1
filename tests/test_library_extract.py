@@ -39,11 +39,18 @@ def test_chunk_pages_windows_and_overlap():
 
 def test_chunk_pages_page_attribution():
     p1 = " ".join(f"a{i}" for i in range(180))
-    p2 = " ".join(f"b{i}" for i in range(121))
+    p2 = " ".join(f"b{i}" for i in range(200))
     chunks = chunk_pages([p1, p2], chunk_words=200, overlap_words=50)
     # First chunk starts on page 1; a later chunk starts within page 2's words
     assert chunks[0][0] == 1
     assert chunks[-1][0] == 2
+
+
+def test_chunk_pages_no_redundant_tail_chunk():
+    """Regression test: 180-word doc must produce exactly 1 chunk, not a redundant tail."""
+    words = " ".join(f"w{i}" for i in range(180))
+    chunks = chunk_pages([words], chunk_words=200, overlap_words=50)
+    assert len(chunks) == 1
 
 
 def test_chunk_pages_short_doc_single_chunk():

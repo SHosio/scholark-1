@@ -44,7 +44,7 @@ def chunk_pages(
     while start < len(words):
         window = words[start : start + chunk_words]
         chunks.append((window[0][1], " ".join(w for w, _ in window)))
-        if start + step >= len(words):
+        if start + chunk_words >= len(words):
             break
         start += step
     return chunks
