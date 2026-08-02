@@ -525,6 +525,62 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
     return "\n\n".join(sections)
 
 
+@mcp.tool()
+async def resolve_local_pdf(filename: str, doi: str) -> str:
+    """Manually attach a DOI to an unresolved local PDF.
+
+    Use when index_local_pdfs reported a file as unresolved and the user
+    (or you, after finding the paper via search_papers) knows its DOI.
+    After this, the file's search results carry full citation info.
+
+    Args:
+        filename: The PDF filename as reported by index_local_pdfs
+        doi: The paper's DOI (bare, URL, or doi: prefixed)
+    """
+    folder = _pdf_dir()
+    if not folder:
+        return _NO_FOLDER_MSG
+
+    normalized = crossref.normalize_doi(doi)
+    if not re.match(r"^10\.\d+/", normalized):
+        return f"'{doi}' does not look like a valid DOI (expected 10.xxxx/...)."
+
+    lib = _get_library()
+    path = os.path.join(os.path.expanduser(folder), filename)
+    doc = lib.get_document_by_path(path)
+    if doc is None:
+        return (
+            f"'{filename}' is not in the index. Run index_local_pdfs first, "
+            "and use the filename exactly as it was reported there."
+        )
+
+    # Verify the DOI exists and pull title/year for the index
+    title, year = None, None
+    verification = ""
+    try:
+        details = await crossref.get_paper_details(normalized)
+        first_line = details.splitlines()[0].strip("* ")
+        title = first_line or None
+        year_match = re.search(r"Year: (\d{4})", details)
+        year = int(year_match.group(1)) if year_match else None
+        verification = f"\n\nVerified metadata:\n{details}"
+    except SourceUnavailable:
+        verification = (
+            "\n\nCould not verify this DOI with Crossref right now; attached "
+            "as-is. Double-check it is correct."
+        )
+
+    lib.set_document_doi(path, normalized, title, year)
+    retraction = await _retraction_note(normalized)
+
+    result = (
+        f"Attached DOI {normalized} to {filename}. Its search results now "
+        f"carry citation info; use doi_to_bibtex for the BibTeX entry."
+        f"{verification}\n\n{retraction}\n\n[Source: Local library]"
+    )
+    return result
+
+
 def main():
     mcp.run(transport="stdio")
 

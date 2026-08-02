@@ -73,3 +73,56 @@ async def test_search_local_pdfs_empty_index_hints_indexing(monkeypatch, tmp_pat
         from server import search_local_pdfs
         result = await search_local_pdfs("anything")
     assert "index_local_pdfs" in result
+
+
+@pytest.mark.asyncio
+async def test_resolve_local_pdf_attaches_doi(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    doc = {"id": 1, "path": str(tmp_path / "mystery.pdf"), "hash": "h",
+           "mtime": 1.0, "doi": None, "title": None, "year": None,
+           "status": "unresolved"}
+    with patch("server._get_library") as lib, \
+         patch("apis.crossref.get_paper_details", new_callable=AsyncMock) as details, \
+         patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr:
+        lib.return_value.get_document_by_path.return_value = doc
+        details.return_value = "**Found Paper**\n  Year: 2018\n  [Source: Crossref]"
+        retr.return_value = False
+        from server import resolve_local_pdf
+        result = await resolve_local_pdf("mystery.pdf", "10.5/found")
+    lib.return_value.set_document_doi.assert_called_once()
+    assert "10.5/found" in result
+    assert "Found Paper" in result
+
+
+@pytest.mark.asyncio
+async def test_resolve_local_pdf_unknown_file(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    with patch("server._get_library") as lib:
+        lib.return_value.get_document_by_path.return_value = None
+        from server import resolve_local_pdf
+        result = await resolve_local_pdf("nope.pdf", "10.5/x")
+    assert "not in the index" in result.lower()
+
+
+@pytest.mark.asyncio
+async def test_resolve_local_pdf_bad_doi(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    from server import resolve_local_pdf
+    result = await resolve_local_pdf("a.pdf", "not-a-doi")
+    assert "valid DOI" in result
+
+
+@pytest.mark.asyncio
+async def test_resolve_local_pdf_retracted_paper_warns(monkeypatch, tmp_path):
+    _mk_env(monkeypatch, tmp_path)
+    doc = {"id": 1, "path": str(tmp_path / "m.pdf"), "hash": "h", "mtime": 1.0,
+           "doi": None, "title": None, "year": None, "status": "unresolved"}
+    with patch("server._get_library") as lib, \
+         patch("apis.crossref.get_paper_details", new_callable=AsyncMock) as details, \
+         patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr:
+        lib.return_value.get_document_by_path.return_value = doc
+        details.return_value = "**Bad Paper**\n  [Source: Crossref]"
+        retr.return_value = True
+        from server import resolve_local_pdf
+        result = await resolve_local_pdf("m.pdf", "10.9/bad")
+    assert "RETRACTION ALERT" in result
