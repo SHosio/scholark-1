@@ -67,29 +67,31 @@ Set `SCHOLARK_PDF_DIR` in your `.env`:
 SCHOLARK_PDF_DIR=~/Documents/pdf-dump
 ```
 
-Then ask your AI to index it:
+Then just ask your AI to search it:
 
 ```
-"Index my local PDF library"
+"What do my local PDFs say about transformer attention?"
 ```
 
-This calls `index_local_pdfs`, which walks the folder and, for each PDF, tries to resolve it to a DOI using a printed DOI found in the text, an arXiv ID, or, as a last resort, a Crossref title lookup that only accepts matches above a 0.9 similarity threshold. It never guesses a DOI it can't verify. Indexing is incremental, so re-running it only processes new or changed files, and any newly resolved DOI is checked against OpenAlex's retraction flag on the spot.
+`search_local_pdfs` auto-indexes the folder first, incrementally, so new, changed, or removed files are picked up before every search without a separate step. For each PDF, it tries to resolve it to a DOI using a printed DOI found in the text, an arXiv ID, or, as a last resort, a Crossref title lookup that only accepts matches above a 0.9 similarity threshold. It never guesses a DOI it can't verify, and any newly resolved DOI is checked against OpenAlex's retraction flag on the spot. When the auto-index run finds changes, the search result opens with a one-line summary of what changed and any retraction alerts.
 
-Most files end up resolved or unresolved. Two more outcomes are possible, and `index_local_pdfs` reports counts for all four:
+Running `index_local_pdfs` yourself is optional. It's useful for an explicit warm-up before your first search, or when you want the detailed per-file stats without also running a query.
+
+Most files end up resolved or unresolved. Two more outcomes are possible, and `index_local_pdfs` reports counts for all four. When `search_local_pdfs` auto-indexes changes, its one-line summary covers new, updated, and removed files, plus any newly unresolved filenames and retraction alerts.
 
 - **Resolved** — the PDF has a verified DOI. Its search results carry full citation info, and `doi_to_bibtex` works on it directly.
 - **Unresolved** — no DOI could be verified. The file stays searchable, always labeled "unresolved identity," and should be cited by filename only. Use `resolve_local_pdf` to attach a DOI once you know it.
-- **Pending** — the Crossref title lookup needed to verify a match failed, usually because Crossref was unavailable at index time. These files are retried automatically on the next `index_local_pdfs` run.
+- **Pending** — the Crossref title lookup needed to verify a match failed, usually because Crossref was unavailable at index time. These files are retried automatically on the next index run, whether that's `index_local_pdfs` or the auto-index inside `search_local_pdfs`.
 - **Skipped** — the PDF has no text layer or could not be read (for example, it's encrypted or scanned). Skipped files stay out of the search index; OCR is not supported.
 
 | Tool | What it does |
 |---|---|
-| `index_local_pdfs` | Index or re-index the configured folder, incrementally |
-| `search_local_pdfs` | Full-text search across your local PDFs |
+| `index_local_pdfs` | Index or re-index the configured folder, incrementally (optional, search auto-indexes) |
+| `search_local_pdfs` | Full-text search across your local PDFs, auto-indexing changes first |
 | `resolve_local_pdf` | Manually attach a DOI to an unresolved file |
-| `enable_semantic_search` | Add meaning-based (semantic) search on top of keyword search |
+| `enable_semantic_search` | Add meaning-based (semantic) search on top of keyword search, one time |
 
-Semantic search is opt-in. By default, `search_local_pdfs` uses BM25 keyword search. Run `enable_semantic_search` to install fastembed (about 100MB on first use, installed outside the main environment so it never becomes a hard dependency) and embed your current library for hybrid keyword plus semantic ranking. Embeddings are tied to what's indexed, so re-run `enable_semantic_search` any time you index new PDFs, otherwise those chunks are only found through BM25 keyword matching. Chunks that haven't been embedded yet still show up in results, ranked on BM25 alone until you embed them.
+Semantic search is opt-in. By default, `search_local_pdfs` uses BM25 keyword search. Run `enable_semantic_search` once to install fastembed (about 100MB on first use, installed outside the main environment so it never becomes a hard dependency) and embed your current library for hybrid keyword plus semantic ranking. That setup only needs to happen once. After it's on, every search embeds any newly indexed PDFs automatically, so there's no need to re-run it. Chunks that haven't been embedded yet still show up in results, ranked on BM25 alone until they're embedded.
 
 Once a local PDF library is in use, `search_papers` and `fetch_paper_details` mark any DOI you already hold on disk with a note that full text is available on this machine, so you know when you don't need to go hunting for a PDF online.
 

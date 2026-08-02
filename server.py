@@ -60,11 +60,14 @@ mcp = FastMCP(
         "user's own reproducibility and reflection: what was searched, what was returned, what "
         "was considered when writing this paper.\n\n"
         "LOCAL LIBRARY: When SCHOLARK_PDF_DIR is configured, search_local_pdfs "
-        "searches the user's own PDFs. Results marked 'unresolved identity' have "
-        "no verified DOI: cite them by filename only and never invent bibliographic "
-        "details for them. For resolved results, get BibTeX via doi_to_bibtex. "
-        "Retraction alerts from index_local_pdfs follow the same rule as above: "
-        "surface them prominently and immediately."
+        "searches the user's own PDFs. The index stays in sync automatically, "
+        "since every search re-indexes the folder first, so new, changed, or "
+        "removed files are picked up without a separate step. Results marked "
+        "'unresolved identity' have no verified DOI: cite them by filename only "
+        "and never invent bibliographic details for them. For resolved results, "
+        "get BibTeX via doi_to_bibtex. Retraction alerts from index_local_pdfs "
+        "or search_local_pdfs follow the same rule as above: surface them "
+        "prominently and immediately."
     ),
 )
 
@@ -482,10 +485,14 @@ async def find_open_access(doi: str) -> str:
 async def index_local_pdfs() -> str:
     """Index (or re-index) the user's local PDF folder for full-text search.
 
-    Use when the user asks to index, refresh, or set up their local PDF
-    library. Incremental: only new or changed files are processed. Each PDF
-    is resolved to a DOI where possible (printed DOI, arXiv ID, or Crossref
-    title lookup) so search results stay citable.
+    search_local_pdfs already indexes incrementally before every search, so
+    this tool isn't required for search to work. Use it for an explicit
+    warm-up before the first search, or when the user wants the detailed
+    per-file stats (new/updated/unchanged/removed, resolved/unresolved/
+    pending/skipped counts) without also running a query. Incremental: only
+    new or changed files are processed. Each PDF is resolved to a DOI where
+    possible (printed DOI, arXiv ID, or Crossref title lookup) so search
+    results stay citable.
     """
     folder = _pdf_dir()
     if not folder:
@@ -532,8 +539,9 @@ async def enable_semantic_search() -> str:
 
     Use when the user wants better local PDF search (finds paraphrases,
     not just exact keywords). Downloads ~100MB on first use; installs to
-    ~/.cache/scholark-1/libs, outside the main environment. Re-run it after
-    indexing new PDFs to embed them too.
+    ~/.cache/scholark-1/libs, outside the main environment. This is a
+    one-time setup. After this call, searches embed newly indexed PDFs
+    automatically, so there's no need to run it again.
     """
     if lib_semantic.semantic_available():
         installed = True
