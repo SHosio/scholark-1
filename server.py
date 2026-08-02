@@ -58,7 +58,13 @@ mcp = FastMCP(
         "Skip logging if there is no clear project root (for example, the user is at $HOME) or "
         "if the user has explicitly said they don't want session tracking. The log is for the "
         "user's own reproducibility and reflection: what was searched, what was returned, what "
-        "was considered when writing this paper."
+        "was considered when writing this paper.\n\n"
+        "LOCAL LIBRARY: When SCHOLARK_PDF_DIR is configured, search_local_pdfs "
+        "searches the user's own PDFs. Results marked 'unresolved identity' have "
+        "no verified DOI: cite them by filename only and never invent bibliographic "
+        "details for them. For resolved results, get BibTeX via doi_to_bibtex. "
+        "Retraction alerts from index_local_pdfs follow the same rule as above: "
+        "surface them prominently and immediately."
     ),
 )
 
