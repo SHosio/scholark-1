@@ -130,6 +130,8 @@ claude mcp add -s project scholark-1 -- uv run --project /path/to/scholark-1 sch
 
 **Add a Semantic Scholar API key:** Free to request, gives you a dedicated rate limit instead of sharing the pool.
 
+**Where files live on your disk:** everything Scholark-1 stores sits under `~/.cache/scholark-1/` in your home directory (all platforms). `papers.db` holds cached API lookups, `library.db` holds the local PDF index if you use one, and `libs/` appears only if you enable semantic search (the ~100MB embedding model lives there, and it survives updates and reinstalls). Delete the folder any time; caches rebuild and the PDF index recreates itself on the next search, though semantic search would need one more `enable_semantic_search` run.
+
 ## How to Use
 
 The straightforward way — ask your AI to find papers:
