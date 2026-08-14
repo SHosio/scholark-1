@@ -10,6 +10,7 @@ import subprocess
 from library import LIBS_DIR, ensure_libs_path
 
 _model = None
+_np = None
 BM25_WEIGHT = 0.4
 COSINE_WEIGHT = 0.6
 
@@ -73,6 +74,51 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb)
 
 
+def _get_numpy():
+    """Import numpy once and hold the module.
+
+    Imported lazily, not at module load, so that enabling semantic search
+    activates it without restarting the server. Cached rather than re-imported
+    per search: numpy is a C extension and does not survive being dropped from
+    sys.modules and imported again."""
+    global _np
+    if _np is None:
+        ensure_libs_path()
+        try:
+            import numpy
+        except ImportError:
+            return None
+        _np = numpy
+    return _np
+
+
+def _cosine_scores_numpy(query_vec: list[float], db) -> dict | None:
+    """Cosine of the query against every stored vector, in one matrix op.
+
+    numpy arrives as a hard dependency of fastembed, so it is present wherever
+    this runs. Returns None if it somehow is not, and the caller falls back to
+    the pure-Python loop."""
+    np = _get_numpy()
+    if np is None:
+        return None
+
+    ids, buf = db.load_vectors_raw()
+    if not ids:
+        return {}
+    matrix = np.frombuffer(buf, dtype=np.float32).reshape(len(ids), -1)
+    query = np.asarray(query_vec, dtype=np.float32)
+
+    norms = np.linalg.norm(matrix, axis=1)
+    query_norm = np.linalg.norm(query)
+    if query_norm == 0:
+        return {cid: 0.0 for cid in ids}
+    # Zero-norm rows would divide by zero; force their score to 0 instead.
+    safe = np.where(norms == 0, 1.0, norms)
+    scores = (matrix @ query) / (safe * query_norm)
+    scores = np.where(norms == 0, 0.0, scores)
+    return dict(zip(ids, scores.tolist()))
+
+
 def _minmax(scores: dict) -> dict:
     if not scores:
         return {}
@@ -90,9 +136,11 @@ def hybrid_rerank(bm25_rows: list[dict], query: str, db, limit: int) -> list[dic
     At most MAX_CHUNKS_PER_DOC chunks per paper, so one paper cannot fill
     the window. Leftovers backfill when too few papers matched."""
     query_vec = embed_texts([query])[0]
-    cosine_scores = {
-        chunk_id: _cosine(query_vec, vec) for chunk_id, vec in db.load_vectors()
-    }
+    cosine_scores = _cosine_scores_numpy(query_vec, db)
+    if cosine_scores is None:
+        cosine_scores = {
+            chunk_id: _cosine(query_vec, vec) for chunk_id, vec in db.load_vectors()
+        }
     pool = max(MIN_COSINE_CANDIDATES, limit * COSINE_CANDIDATES_PER_RESULT)
     top_cosine = sorted(cosine_scores, key=cosine_scores.get, reverse=True)[:pool]
 

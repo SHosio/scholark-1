@@ -178,6 +178,55 @@ def test_hybrid_rerank_fills_limit_when_only_one_document_matches(db):
     assert {r["doc_id"] for r in ranked} == {only}
 
 
+def test_cosine_scores_match_between_numpy_and_pure_python(db):
+    """The numpy path is an optimization, so it must not change ranking.
+
+    numpy ships as a hard dependency of fastembed, so it is present whenever
+    hybrid_rerank runs. The pure-Python path stays as a fallback and both must
+    agree.
+    """
+    doc = db.upsert_document("/pdfs/a.pdf", "h", 1.0, "10.1/a", "A", 2020,
+                             "resolved")
+    db.replace_chunks(doc, [(1, "chunk %d" % p) for p in range(1, 13)])
+    vectors = {}
+    for n, (cid, _) in enumerate(db.iter_chunks()):
+        vec = [float((n * 7) % 11) - 5.0, float((n * 3) % 5) - 2.0, float(n % 4)]
+        db.store_vector(cid, vec)
+        vectors[cid] = vec
+    query = [1.5, -2.0, 0.25]
+
+    fast = semantic._cosine_scores_numpy(query, db)
+    slow = {cid: semantic._cosine(query, vec)
+            for cid, vec in db.load_vectors()}
+
+    assert fast is not None
+    assert set(fast) == set(slow)
+    for cid in slow:
+        assert abs(fast[cid] - slow[cid]) < 1e-5
+
+
+def test_cosine_scores_numpy_returns_none_without_numpy(db):
+    """Falls back cleanly rather than raising when numpy is absent."""
+    doc = db.upsert_document("/pdfs/a.pdf", "h", 1.0, "10.1/a", "A", 2020,
+                             "resolved")
+    db.replace_chunks(doc, [(1, "chunk")])
+    for cid, _ in db.iter_chunks():
+        db.store_vector(cid, [1.0, 0.0])
+    # Drop the cached module so the import is retried, then put it back. numpy
+    # is a C extension: once evicted it cannot be imported again in-process.
+    saved = semantic._np
+    semantic._np = None
+    try:
+        with patch("builtins.__import__", side_effect=ImportError):
+            assert semantic._cosine_scores_numpy([1.0, 0.0], db) is None
+    finally:
+        semantic._np = saved
+
+
+def test_cosine_scores_numpy_handles_empty_library(db):
+    assert semantic._cosine_scores_numpy([1.0, 0.0], db) == {}
+
+
 def test_install_fastembed_invokes_uv():
     with patch("library.semantic.subprocess.run") as run:
         run.return_value = MagicMock(returncode=0, stdout="ok", stderr="")

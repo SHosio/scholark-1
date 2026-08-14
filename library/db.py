@@ -199,6 +199,16 @@ class LibraryDB:
             out.append((chunk_id, list(struct.unpack(f"{n}f", blob))))
         return out
 
+    def load_vectors_raw(self) -> tuple[list[int], bytes]:
+        """Chunk ids plus every embedding as one contiguous float32 buffer.
+
+        Skips the per-vector struct.unpack that load_vectors does, so numpy can
+        read the whole matrix in one go. Same order as load_vectors."""
+        rows = self._conn.execute(
+            "SELECT chunk_id, embedding FROM vectors ORDER BY chunk_id"
+        ).fetchall()
+        return [r[0] for r in rows], b"".join(r[1] for r in rows)
+
     def vector_count(self) -> int:
         return self._conn.execute("SELECT COUNT(*) FROM vectors").fetchone()[0]
 
