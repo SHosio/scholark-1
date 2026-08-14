@@ -13,6 +13,18 @@ _model = None
 BM25_WEIGHT = 0.4
 COSINE_WEIGHT = 0.6
 
+# A paper with several strong passages used to take every result slot, hiding
+# the rest of the library. Cap its share, then backfill if nothing else matched.
+MAX_CHUNKS_PER_DOC = 2
+# Chunks are 200-word windows overlapping by 50, and ids run in order within a
+# document. Neighbouring ids repeat a quarter of their text, so a second chunk
+# from the same paper has to sit this far away to be worth a slot.
+MIN_CHUNK_GAP = 3
+# Candidates pulled in by cosine alone. Must exceed limit * MAX_CHUNKS_PER_DOC
+# by a wide margin, or one dominant paper starves the pool before the cap runs.
+COSINE_CANDIDATES_PER_RESULT = 10
+MIN_COSINE_CANDIDATES = 30
+
 
 def semantic_available() -> bool:
     ensure_libs_path()
@@ -74,12 +86,15 @@ def hybrid_rerank(bm25_rows: list[dict], query: str, db, limit: int) -> list[dic
     """Blend BM25 rows with cosine similarity over stored vectors.
 
     0.4 BM25 / 0.6 cosine after min-max normalization. Rows outside the
-    BM25 result set can enter via cosine (fetched from db by chunk_id)."""
+    BM25 result set can enter via cosine (fetched from db by chunk_id).
+    At most MAX_CHUNKS_PER_DOC chunks per paper, so one paper cannot fill
+    the window. Leftovers backfill when too few papers matched."""
     query_vec = embed_texts([query])[0]
     cosine_scores = {
         chunk_id: _cosine(query_vec, vec) for chunk_id, vec in db.load_vectors()
     }
-    top_cosine = sorted(cosine_scores, key=cosine_scores.get, reverse=True)[:30]
+    pool = max(MIN_COSINE_CANDIDATES, limit * COSINE_CANDIDATES_PER_RESULT)
+    top_cosine = sorted(cosine_scores, key=cosine_scores.get, reverse=True)[:pool]
 
     bm25_by_id = {r["chunk_id"]: r for r in bm25_rows}
     bm25_norm = _minmax({r["chunk_id"]: r["score"] for r in bm25_rows})
@@ -92,10 +107,14 @@ def hybrid_rerank(bm25_rows: list[dict], query: str, db, limit: int) -> list[dic
              + COSINE_WEIGHT * cos_norm.get(cid, 0.0)
         for cid in candidate_ids
     }
-    ranked_ids = sorted(blended, key=blended.get, reverse=True)[:limit]
+    ranked_ids = sorted(blended, key=blended.get, reverse=True)
 
-    out = []
+    out: list[dict] = []
+    overflow: list[dict] = []
+    kept_by_doc: dict = {}
     for cid in ranked_ids:
+        if len(out) >= limit:
+            break
         if cid in bm25_by_id:
             row = dict(bm25_by_id[cid])
         else:
@@ -103,5 +122,17 @@ def hybrid_rerank(bm25_rows: list[dict], query: str, db, limit: int) -> list[dic
             if row is None:
                 continue
         row["score"] = blended[cid]
-        out.append(row)
+        doc_id = row.get("doc_id")
+        kept = kept_by_doc.setdefault(doc_id, [])
+        crowded = len(kept) >= MAX_CHUNKS_PER_DOC
+        overlapping = any(abs(cid - k) < MIN_CHUNK_GAP for k in kept)
+        if crowded or overlapping:
+            overflow.append(row)
+        else:
+            kept.append(cid)
+            out.append(row)
+
+    # Too few distinct papers matched; a short result is worse than a repeat.
+    if len(out) < limit:
+        out.extend(overflow[: limit - len(out)])
     return out

@@ -93,6 +93,8 @@ Most files end up resolved or unresolved. Two more outcomes are possible, and `i
 
 Semantic search is opt-in. By default, `search_local_pdfs` uses BM25 keyword search. Run `enable_semantic_search` once to install fastembed (about 100MB on first use, installed outside the main environment so it never becomes a hard dependency) and embed your current library for hybrid keyword plus semantic ranking. That setup only needs to happen once. After it's on, every search embeds any newly indexed PDFs automatically, so there's no need to re-run it. Chunks that haven't been embedded yet still show up in results, ranked on BM25 alone until they're embedded.
 
+Results are spread across papers. A single paper contributes at most two passages, and the second has to come from a different part of the paper, so a paper with several strong passages can't fill the whole result window and hide everything else. When too few papers match to fill the window that way, the remaining slots fall back to the next best passages, so a small library still returns a full set of results.
+
 Once a local PDF library is in use, `search_papers` and `fetch_paper_details` mark any DOI you already hold on disk with a note that full text is available on this machine, so you know when you don't need to go hunting for a PDF online.
 
 ## Configuration
