@@ -1,6 +1,22 @@
 """PDF text extraction and chunking for the local library."""
 
+import re
+
 import pymupdf
+
+# A bibliography is the densest keyword surface in a paper, so BM25 ranks it
+# high while it carries no findings. Roughly a quarter of an HCI paper's chunks
+# sit after the heading. Density rules misfire here because HCI body prose cites
+# heavily, so position is the discriminator.
+_REFERENCE_HEADING = re.compile(r"\bREFERENCES\b|\bReferences\b")
+# Codebooks and interview guides follow the bibliography in about a fifth of
+# papers. That material is worth searching, so the cut stops when it starts.
+_APPENDIX_HEADING = re.compile(
+    r"\bAPPENDI(?:X|CES)\b|\bAppendix\b|\bSupplementary Materials?\b"
+)
+# Below this, the prose left before the heading is an acknowledgment fragment
+# rather than a passage worth indexing.
+MIN_PREFIX_WORDS = 20
 
 
 class ExtractionError(Exception):
@@ -48,3 +64,51 @@ def chunk_pages(
             break
         start += step
     return chunks
+
+
+def reference_span(texts: list[str]) -> tuple[int, int] | None:
+    """Index range of the bibliography, as (start, end) with end exclusive.
+
+    Anchors on the last heading match, so prose that mentions "References"
+    cuts less rather than more. Returns None when no heading is found or when
+    the span would swallow the whole document.
+    """
+    heads = [i for i, t in enumerate(texts) if _REFERENCE_HEADING.search(t)]
+    if not heads:
+        return None
+    start = heads[-1]
+    if start == 0:
+        return None
+    end = len(texts)
+    for i in range(start + 1, len(texts)):
+        if _APPENDIX_HEADING.search(texts[i]):
+            end = i
+            break
+    return (start, end)
+
+
+def text_before_reference_heading(text: str) -> str:
+    """The part of a chunk that comes before the bibliography starts."""
+    match = None
+    for match in _REFERENCE_HEADING.finditer(text):
+        pass
+    return text[: match.start()].strip() if match else text
+
+
+def strip_reference_tail(
+    chunks: list[tuple[int, str]]
+) -> list[tuple[int, str]]:
+    """Drop the bibliography chunks, keeping any appendix that follows it.
+
+    The heading chunk is a 200-word window, so it usually opens with the tail
+    of the conclusion. That prose is truncated at the heading and kept, unless
+    too little of it remains to be worth a chunk.
+    """
+    span = reference_span([text for _page, text in chunks])
+    if span is None:
+        return chunks
+    start, end = span
+    page, text = chunks[start]
+    prefix = text_before_reference_heading(text)
+    head = [(page, prefix)] if len(prefix.split()) >= MIN_PREFIX_WORDS else []
+    return chunks[:start] + head + chunks[end:]

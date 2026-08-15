@@ -5,7 +5,12 @@ import os
 
 from apis import openalex
 from library.db import LibraryDB
-from library.extract import ExtractionError, chunk_pages, extract_pages
+from library.extract import (
+    ExtractionError,
+    chunk_pages,
+    extract_pages,
+    strip_reference_tail,
+)
 from library.identify import resolve_identity
 
 FIRST_PAGES_FOR_ID = 2
@@ -69,7 +74,7 @@ async def index_folder(folder: str, db: LibraryDB) -> dict:
             stats["skipped"].append(name)
             continue
 
-        chunks = chunk_pages(pages)
+        chunks = strip_reference_tail(chunk_pages(pages))
         if not chunks:
             db.upsert_document(path, fhash, mtime, None, None, None, "skipped")
             stats["skipped"].append(name)

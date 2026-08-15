@@ -133,6 +133,46 @@ def test_store_and_load_vectors(db):
     assert db.vector_count() == 1
 
 
+def test_update_chunk_text_refreshes_search_and_drops_stale_vector(db):
+    _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "quokka text REFERENCES zebra")])
+    chunk_id = db.iter_chunks()[0][0]
+    db.store_vector(chunk_id, [0.1, 0.2])
+
+    db.update_chunk_text(chunk_id, "quokka text")
+
+    assert db.search_chunks("zebra") == []
+    assert len(db.search_chunks("quokka")) == 1
+    assert db.vector_count() == 0
+    assert db.chunks_missing_vectors() == [(chunk_id, "quokka text")]
+
+
+def test_delete_chunks_removes_rows_vectors_and_search_entries(db):
+    _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a",
+                         [(1, "keeper quokka text"), (9, "REFERENCES zebra listing")])
+    keep_id, drop_id = [cid for cid, _ in db.iter_chunks()]
+    db.store_vector(keep_id, [0.1, 0.2])
+    db.store_vector(drop_id, [0.3, 0.4])
+
+    db.delete_chunks([drop_id])
+
+    assert db.search_chunks("zebra") == []
+    assert len(db.search_chunks("quokka")) == 1
+    assert db.chunk_count() == 1
+    assert [cid for cid, _ in db.load_vectors()] == [keep_id]
+
+
+def test_delete_chunks_leaves_the_document_row(db):
+    doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "only chunk")])
+    db.delete_chunks([cid for cid, _ in db.iter_chunks()])
+    assert db.get_document_by_path("/pdfs/a.pdf")["id"] == doc_id
+
+
+def test_delete_chunks_empty_list_is_a_noop(db):
+    _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "keeper text")])
+    db.delete_chunks([])
+    assert db.chunk_count() == 1
+
+
 def test_chunks_missing_vectors(db):
     doc_id = _add_doc_with_chunks(db, "/pdfs/a.pdf", "10.1/a", [(1, "aaa"), (2, "bbb")])
     ids = [cid for cid, _ in db.iter_chunks()]

@@ -97,6 +97,43 @@ class LibraryDB:
         self._conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
         self._conn.commit()
 
+    def update_chunk_text(self, chunk_id: int, text: str) -> None:
+        """Replace a chunk's text, refresh FTS, and drop its stale vector.
+
+        The old embedding describes text that no longer exists, so it goes.
+        The chunk then shows up in chunks_missing_vectors() and the next search
+        re-embeds it.
+        """
+        self._conn.execute(
+            "INSERT INTO chunks_fts(chunks_fts, rowid, text) "
+            "SELECT 'delete', id, text FROM chunks WHERE id = ?", (chunk_id,)
+        )
+        self._conn.execute("UPDATE chunks SET text = ? WHERE id = ?", (text, chunk_id))
+        self._conn.execute(
+            "INSERT INTO chunks_fts(rowid, text) VALUES (?, ?)", (chunk_id, text)
+        )
+        self._conn.execute("DELETE FROM vectors WHERE chunk_id = ?", (chunk_id,))
+        self._conn.commit()
+
+    def delete_chunks(self, chunk_ids) -> int:
+        """Remove chunks and their vectors, leaving the documents in place.
+
+        chunks_fts is contentless, so the 'delete' command has to run while the
+        row is still in chunks. One transaction for the whole batch.
+        """
+        ids = list(chunk_ids)
+        if not ids:
+            return 0
+        for cid in ids:
+            self._conn.execute("DELETE FROM vectors WHERE chunk_id = ?", (cid,))
+            self._conn.execute(
+                "INSERT INTO chunks_fts(chunks_fts, rowid, text) "
+                "SELECT 'delete', id, text FROM chunks WHERE id = ?", (cid,)
+            )
+            self._conn.execute("DELETE FROM chunks WHERE id = ?", (cid,))
+        self._conn.commit()
+        return len(ids)
+
     def all_paths(self) -> list[str]:
         return [r[0] for r in self._conn.execute("SELECT path FROM documents").fetchall()]
 
