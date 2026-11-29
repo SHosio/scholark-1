@@ -21,54 +21,76 @@ from library.db import LibraryDB
 from library.indexer import index_folder
 from library import ensure_libs_path
 from library import semantic as lib_semantic
+import session_log
+from session_log import logged
 
 ensure_libs_path()
 
 ALL_SOURCES = "Semantic Scholar, OpenAlex, Crossref, and Europe PMC"
 
+_SERVER_LOGGING = (
+    "SESSION LOGGING: This server writes `.scholark-1/session-log.md` in the project "
+    "folder itself. Never write to that file.\n\n"
+)
+
+_CLIENT_LOGGING = (
+    "SESSION LOGGING (reproducibility artifact): After each scholark-1 tool call in a "
+    "Claude Code project, append one line to `.scholark-1/session-log.md` in the project "
+    "root. Required format, one line per call:\n"
+    "  - YYYY-MM-DD HH:MM:SS | tool_name | one-sentence summary including any DOIs returned\n"
+    "Use ISO-style local date and time with seconds (e.g. `2026-05-02 14:31:07`). Always "
+    "include the date — log lines that come from a previous day must remain readable in "
+    "context. On first write, create the `.scholark-1/` folder and append `.scholark-1/` "
+    "to the project's `.gitignore` with a short comment noting it was added by scholark-1. "
+    "Skip logging if there is no clear project root (for example, the user is at $HOME) or "
+    "if the user has explicitly said they don't want session tracking. The log is for the "
+    "user's own reproducibility and reflection: what was searched, what was returned, what "
+    "was considered when writing this paper.\n\n"
+)
+
+_INSTRUCTIONS_HEAD = (
+    "Scholark-1 searches academic databases and returns paper metadata. "
+    f"IMPORTANT: All results come from external APIs ({ALL_SOURCES}, plus Unpaywall for OA) "
+    "and should be treated as potentially incomplete. Always tell the user which "
+    "source provided each result. If data is missing or a fallback source was used, "
+    "say so explicitly. Never present these results as exhaustive — recommend the "
+    "user verify important findings manually.\n\n"
+    "RETRACTIONS: fetch_paper_details cross-checks every DOI against OpenAlex's "
+    "retraction flag, and search results may carry a RETRACTED marker. If any result "
+    "contains a retraction alert, surface it to the user prominently and immediately — "
+    "never bury it, summarize it away, or present a retracted paper as citable "
+    "evidence.\n\n"
+    "CRITICAL — METADATA INTEGRITY: Never silently override, correct, or substitute "
+    "metadata returned by these tools (author names, titles, dates) with your own "
+    "knowledge. The API data is authoritative. If a returned author name differs from "
+    "what you expect, use the returned name — do not replace it with a more famous "
+    "researcher's name. Only flag a potential metadata issue to the user if the data "
+    "is clearly garbled or fields are missing. When metadata looks normal, use it as-is "
+    "without comment.\n\n"
+)
+
+_INSTRUCTIONS_TAIL = (
+    "LOCAL LIBRARY: When SCHOLARK_PDF_DIR is configured, search_local_pdfs "
+    "searches the user's own PDFs. The index stays in sync automatically, "
+    "since every search re-indexes the folder first, so new, changed, or "
+    "removed files are picked up without a separate step. Results marked "
+    "'unresolved identity' have no verified DOI: cite them by filename only "
+    "and never invent bibliographic details for them. For resolved results, "
+    "get BibTeX via doi_to_bibtex. Retraction alerts from index_local_pdfs "
+    "or search_local_pdfs follow the same rule as above: surface them "
+    "prominently and immediately."
+)
+
+
+def build_instructions(server_logs: bool) -> str:
+    """Return the server instructions. Only the session logging paragraph differs."""
+    logging = _SERVER_LOGGING if server_logs else _CLIENT_LOGGING
+    return _INSTRUCTIONS_HEAD + logging + _INSTRUCTIONS_TAIL
+
+
 mcp = FastMCP(
     "scholark-1",
-    instructions=(
-        "Scholark-1 searches academic databases and returns paper metadata. "
-        f"IMPORTANT: All results come from external APIs ({ALL_SOURCES}, plus Unpaywall for OA) "
-        "and should be treated as potentially incomplete. Always tell the user which "
-        "source provided each result. If data is missing or a fallback source was used, "
-        "say so explicitly. Never present these results as exhaustive — recommend the "
-        "user verify important findings manually.\n\n"
-        "RETRACTIONS: fetch_paper_details cross-checks every DOI against OpenAlex's "
-        "retraction flag, and search results may carry a RETRACTED marker. If any result "
-        "contains a retraction alert, surface it to the user prominently and immediately — "
-        "never bury it, summarize it away, or present a retracted paper as citable "
-        "evidence.\n\n"
-        "CRITICAL — METADATA INTEGRITY: Never silently override, correct, or substitute "
-        "metadata returned by these tools (author names, titles, dates) with your own "
-        "knowledge. The API data is authoritative. If a returned author name differs from "
-        "what you expect, use the returned name — do not replace it with a more famous "
-        "researcher's name. Only flag a potential metadata issue to the user if the data "
-        "is clearly garbled or fields are missing. When metadata looks normal, use it as-is "
-        "without comment.\n\n"
-        "SESSION LOGGING (reproducibility artifact): After each scholark-1 tool call in a "
-        "Claude Code project, append one line to `.scholark-1/session-log.md` in the project "
-        "root. Required format, one line per call:\n"
-        "  - YYYY-MM-DD HH:MM:SS | tool_name | one-sentence summary including any DOIs returned\n"
-        "Use ISO-style local date and time with seconds (e.g. `2026-05-02 14:31:07`). Always "
-        "include the date — log lines that come from a previous day must remain readable in "
-        "context. On first write, create the `.scholark-1/` folder and append `.scholark-1/` "
-        "to the project's `.gitignore` with a short comment noting it was added by scholark-1. "
-        "Skip logging if there is no clear project root (for example, the user is at $HOME) or "
-        "if the user has explicitly said they don't want session tracking. The log is for the "
-        "user's own reproducibility and reflection: what was searched, what was returned, what "
-        "was considered when writing this paper.\n\n"
-        "LOCAL LIBRARY: When SCHOLARK_PDF_DIR is configured, search_local_pdfs "
-        "searches the user's own PDFs. The index stays in sync automatically, "
-        "since every search re-indexes the folder first, so new, changed, or "
-        "removed files are picked up without a separate step. Results marked "
-        "'unresolved identity' have no verified DOI: cite them by filename only "
-        "and never invent bibliographic details for them. For resolved results, "
-        "get BibTeX via doi_to_bibtex. Retraction alerts from index_local_pdfs "
-        "or search_local_pdfs follow the same rule as above: surface them "
-        "prominently and immediately."
-    ),
+    instructions=build_instructions(session_log.project_dir() is not None),
 )
 
 # Lazy-initialized cache — avoids creating SQLite DB on import (important for tests)
@@ -252,6 +274,7 @@ async def _retraction_note(doi: str) -> str:
 
 
 @mcp.tool()
+@logged
 async def search_papers(query: str, limit: int = 5) -> str:
     """Search for academic papers across multiple databases.
 
@@ -293,6 +316,7 @@ _BATCH_CONCURRENCY = 3
 
 
 @mcp.tool()
+@logged
 async def fetch_paper_details(paper_id: str) -> str:
     """Get detailed metadata for a specific paper.
 
@@ -312,6 +336,7 @@ async def fetch_paper_details(paper_id: str) -> str:
 
 
 @mcp.tool()
+@logged
 async def fetch_papers_details(paper_ids: list[str]) -> str:
     """Get detailed metadata for several papers in one call.
 
@@ -416,6 +441,7 @@ async def _fetch_details(paper_id: str) -> str:
 
 
 @mcp.tool()
+@logged
 async def search_by_topic(
     topic: str,
     year_start: int | None = None,
@@ -480,6 +506,7 @@ async def search_by_topic(
 
 
 @mcp.tool()
+@logged
 async def get_citation_context(paper_id: str, limit: int = 10) -> str:
     """See how other papers cite a given paper — the actual sentences where they reference it.
 
@@ -509,6 +536,7 @@ async def get_citation_context(paper_id: str, limit: int = 10) -> str:
 
 
 @mcp.tool()
+@logged
 async def doi_to_bibtex(doi: str) -> str:
     """Convert a DOI to a BibTeX entry via content negotiation.
 
@@ -536,6 +564,7 @@ async def doi_to_bibtex(doi: str) -> str:
 
 
 @mcp.tool()
+@logged
 async def find_open_access(doi: str) -> str:
     """Find open access versions of a paper by DOI via Unpaywall.
 
@@ -573,6 +602,7 @@ async def find_open_access(doi: str) -> str:
 
 
 @mcp.tool()
+@logged
 async def index_local_pdfs() -> str:
     """Index (or re-index) the user's local PDF folder for full-text search.
 
@@ -625,6 +655,7 @@ async def index_local_pdfs() -> str:
 
 
 @mcp.tool()
+@logged
 async def enable_semantic_search() -> str:
     """Install fastembed and embed the local library for semantic search.
 
@@ -654,6 +685,7 @@ async def enable_semantic_search() -> str:
 
 
 @mcp.tool()
+@logged
 async def search_local_pdfs(query: str, limit: int = 8) -> str:
     """Search the full text of the user's local PDF library.
 
@@ -756,6 +788,7 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
 
 
 @mcp.tool()
+@logged
 async def resolve_local_pdf(filename: str, doi: str) -> str:
     """Manually attach a DOI to an unresolved local PDF.
 

@@ -11,6 +11,7 @@ def _hermetic_library_defaults(monkeypatch):
     import server
     monkeypatch.setattr(server.lib_semantic, "semantic_available", lambda: False)
     monkeypatch.setattr(server, "_library_in_use", lambda: False)
+    monkeypatch.delenv("SCHOLARK_PROJECT_DIR", raising=False)
 
 
 @pytest.fixture
