@@ -139,15 +139,37 @@ def _embed_missing_chunks(lib: LibraryDB) -> int:
     return len(todo)
 
 
+_FLAG_PREFIXES = ("  ⚠ RETRACTED", "  Type: preprint")
+
+
+def _carry_flags(kept_lines: list[str], dropped_block: str) -> None:
+    """Copy flag lines from a dropped duplicate into the kept block.
+
+    A flag line starts with one of _FLAG_PREFIXES. Each flag the kept block
+    lacks is inserted right after its title line, in the dropped block's order.
+    """
+    insert_at = 1
+    for line in dropped_block.split("\n"):
+        prefix = next((p for p in _FLAG_PREFIXES if line.startswith(p)), None)
+        if prefix is None:
+            continue
+        if any(k.startswith(prefix) for k in kept_lines):
+            continue
+        kept_lines.insert(insert_at, line)
+        insert_at += 1
+
+
 def _deduplicate_results(sections: list[str]) -> tuple[list[str], int]:
     """Remove duplicate papers across sections based on DOI.
 
     Papers are split on double newlines within each section. DOIs are extracted
     via regex. First occurrence wins (source order: SS > OpenAlex > Crossref >
-    Europe PMC). Papers without a real DOI are always kept.
+    Europe PMC). Papers without a real DOI are always kept. When a duplicate is
+    dropped, its retraction and preprint lines move to the kept copy.
     """
-    seen_dois: set[str] = set()
-    deduped_sections: list[str] = []
+    seen_dois: dict[str, list[str]] = {}
+    # Each entry is either a finished section string or (header, kept blocks as line lists)
+    parsed: list[str | tuple[str, list[list[str]]]] = []
     total_removed = 0
 
     for section in sections:
@@ -158,22 +180,33 @@ def _deduplicate_results(sections: list[str]) -> tuple[list[str], int]:
 
         # If this is an "unavailable" section (no papers), keep as-is
         if not papers or "unavailable" in header.lower():
-            deduped_sections.append(section)
+            parsed.append(section)
             continue
 
-        kept = []
+        kept: list[list[str]] = []
         for paper in papers:
             doi_match = re.search(r"DOI: (10\.\S+)", paper)
             if doi_match:
                 doi = doi_match.group(1).lower().rstrip(".,;")
                 if doi in seen_dois:
+                    _carry_flags(seen_dois[doi], paper)
                     total_removed += 1
                     continue
-                seen_dois.add(doi)
-            kept.append(paper)
+                lines = paper.split("\n")
+                seen_dois[doi] = lines
+                kept.append(lines)
+            else:
+                kept.append(paper.split("\n"))
+        parsed.append((header, kept))
 
+    deduped_sections: list[str] = []
+    for entry in parsed:
+        if isinstance(entry, str):
+            deduped_sections.append(entry)
+            continue
+        header, kept = entry
         if kept:
-            deduped_sections.append(header + "\n\n" + "\n\n".join(kept))
+            deduped_sections.append(header + "\n\n" + "\n\n".join("\n".join(b) for b in kept))
         else:
             deduped_sections.append(f"{header}\n(all results were duplicates of earlier sources)")
 

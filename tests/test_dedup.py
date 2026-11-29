@@ -73,3 +73,28 @@ def test_dedup_strips_trailing_punctuation_from_doi():
     ]
     result, removed = _deduplicate_results(sections)
     assert removed == 1
+
+
+S2 = "=== Semantic Scholar Results ===\n\n**Paper 1**\n  Authors: A\n  DOI: 10.1234/test\n  [Source: Semantic Scholar]"
+
+
+def test_dedup_carries_retraction_line_to_kept_copy():
+    oa = "=== OpenAlex Results ===\n\n**Paper 1**\n  ⚠ RETRACTED (per OpenAlex)\n  Authors: A\n  DOI: 10.1234/test\n  [Source: OpenAlex]"
+    result, removed = _deduplicate_results([S2, oa])
+    assert removed == 1
+    assert "⚠ RETRACTED" in result[0]
+    assert result[0].index("⚠ RETRACTED") < result[0].index("Authors:")
+    assert "[Source: Semantic Scholar]" in result[0]
+
+
+def test_dedup_carries_preprint_line_to_kept_copy():
+    oa = "=== OpenAlex Results ===\n\n**Paper 1**\n  Type: preprint (not peer reviewed)\n  DOI: 10.1234/test\n  [Source: OpenAlex]"
+    result, _ = _deduplicate_results([S2, oa])
+    assert "Type: preprint" in result[0]
+
+
+def test_dedup_does_not_repeat_a_flag_the_kept_copy_has():
+    a = "=== A Results ===\n\n**P**\n  ⚠ RETRACTED (per OpenAlex)\n  DOI: 10.1234/test\n  [Source: A]"
+    b = "=== B Results ===\n\n**P**\n  ⚠ RETRACTED (per OpenAlex)\n  DOI: 10.1234/test\n  [Source: B]"
+    result, _ = _deduplicate_results([a, b])
+    assert result[0].count("⚠ RETRACTED") == 1
