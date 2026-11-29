@@ -54,7 +54,7 @@ def format_paper(work: dict, compact: bool = False) -> str:
 
     lines = [f"**{title}**"]
     if work.get("is_retracted"):
-        lines.append("  ⚠ RETRACTED (per OpenAlex) — do not cite as valid evidence")
+        lines.append("  ⚠ RETRACTED (per OpenAlex). Do not cite as valid evidence.")
     if work.get("type") == "preprint":
         lines.append("  Type: preprint (not peer reviewed)")
     lines.extend([

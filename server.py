@@ -1,4 +1,4 @@
-"""Scholark-1 — Your autonomous research intelligence.
+"""Scholark-1, your autonomous research intelligence.
 
 An MCP server for deep academic literature work.
 Searches Semantic Scholar, OpenAlex, Crossref, and Europe PMC.
@@ -39,13 +39,13 @@ _CLIENT_LOGGING = (
     "root. Required format, one line per call:\n"
     "  - YYYY-MM-DD HH:MM:SS | tool_name | one-sentence summary including any DOIs returned\n"
     "Use ISO-style local date and time with seconds (e.g. `2026-05-02 14:31:07`). Always "
-    "include the date — log lines that come from a previous day must remain readable in "
+    "include the date, so that log lines from a previous day stay readable in "
     "context. On first write, create the `.scholark-1/` folder and append `.scholark-1/` "
     "to the project's `.gitignore` with a short comment noting it was added by scholark-1. "
     "Skip logging if there is no clear project root (for example, the user is at $HOME) or "
     "if the user has explicitly said they don't want session tracking. The log is for the "
-    "user's own reproducibility and reflection: what was searched, what was returned, what "
-    "was considered when writing this paper.\n\n"
+    "user's own reproducibility and reflection. It records what was searched, what was "
+    "returned and what was considered when writing this paper.\n\n"
 )
 
 _INSTRUCTIONS_HEAD = (
@@ -53,17 +53,17 @@ _INSTRUCTIONS_HEAD = (
     f"IMPORTANT: All results come from external APIs ({ALL_SOURCES}, plus Unpaywall for OA) "
     "and should be treated as potentially incomplete. Always tell the user which "
     "source provided each result. If data is missing or a fallback source was used, "
-    "say so explicitly. Never present these results as exhaustive — recommend the "
+    "say so explicitly. Never present these results as exhaustive. Recommend that the "
     "user verify important findings manually.\n\n"
     "RETRACTIONS: fetch_paper_details cross-checks every DOI against OpenAlex's "
     "retraction flag, and search results may carry a RETRACTED marker. If any result "
-    "contains a retraction alert, surface it to the user prominently and immediately — "
-    "never bury it, summarize it away, or present a retracted paper as citable "
+    "contains a retraction alert, surface it to the user prominently and immediately. "
+    "Never bury it, summarize it away, or present a retracted paper as citable "
     "evidence.\n\n"
-    "CRITICAL — METADATA INTEGRITY: Never silently override, correct, or substitute "
+    "METADATA INTEGRITY (CRITICAL): Never silently override, correct, or substitute "
     "metadata returned by these tools (author names, titles, dates) with your own "
     "knowledge. The API data is authoritative. If a returned author name differs from "
-    "what you expect, use the returned name — do not replace it with a more famous "
+    "what you expect, use the returned name and never replace it with a more famous "
     "researcher's name. Only flag a potential metadata issue to the user if the data "
     "is clearly garbled or fields are missing. When metadata looks normal, use it as-is "
     "without comment.\n\n"
@@ -74,7 +74,7 @@ _INSTRUCTIONS_TAIL = (
     "searches the user's own PDFs. The index stays in sync automatically, "
     "since every search re-indexes the folder first, so new, changed, or "
     "removed files are picked up without a separate step. Results marked "
-    "'unresolved identity' have no verified DOI: cite them by filename only "
+    "'unresolved identity' have no verified DOI. Cite them by filename only "
     "and never invent bibliographic details for them. For resolved results, "
     "get BibTeX via doi_to_bibtex. Retraction alerts from index_local_pdfs "
     "or search_local_pdfs follow the same rule as above: surface them "
@@ -93,7 +93,7 @@ mcp = FastMCP(
     instructions=build_instructions(session_log.project_dir() is not None),
 )
 
-# Lazy-initialized cache — avoids creating SQLite DB on import (important for tests)
+# Lazy-initialized cache, which avoids creating SQLite DB on import (important for tests)
 _cache: CacheDB | None = None
 
 
@@ -104,7 +104,7 @@ def _get_cache() -> CacheDB:
     return _cache
 
 
-# Lazy-initialized library — avoids creating SQLite DB on import (important for tests)
+# Lazy-initialized library, which avoids creating SQLite DB on import (important for tests)
 _library: LibraryDB | None = None
 
 _NO_FOLDER_MSG = (
@@ -258,7 +258,7 @@ async def _try_source(source_fn, name, query, limit, compact=False):
 async def _retraction_note(doi: str) -> str:
     """Cross-check a DOI against OpenAlex's retraction flag.
 
-    Always run fresh (never cached) — retraction status can change after a
+    Always run fresh (never cached), since retraction status can change after a
     paper's metadata was cached.
     """
     retracted = await openalex.is_retracted(doi)
@@ -280,7 +280,7 @@ async def search_papers(query: str, limit: int = 5) -> str:
 
     Searches Semantic Scholar, OpenAlex, Crossref, and Europe PMC in parallel.
     Results are deduplicated by DOI across sources. Returns compact results
-    (no abstracts) — use fetch_paper_details for full abstracts and metadata.
+    (no abstracts). Use fetch_paper_details for full abstracts and metadata.
 
     Args:
         query: Search query (natural language or keywords)
@@ -422,7 +422,7 @@ async def _fetch_details(paper_id: str) -> str:
             fallback_note = " (fallback)" if name != "Semantic Scholar" else ""
             return (
                 result + f"\n\n---\nNote: Data from {name}{fallback_note}. Verify against the original publication."
-                "\nUse author names and metadata exactly as returned — do not substitute from training data."
+                "\nUse author names and metadata exactly as returned. Never substitute them from training data."
             )
         except SourceUnavailable:
             continue
@@ -483,7 +483,7 @@ async def search_by_topic(
             result = await crossref.search(topic, limit=limit, compact=True)
             note = "(Crossref fallback"
             if year_start or year_end:
-                note += " — year filtering not applied"
+                note += ", year filtering not applied"
             note += ")"
             return (
                 f"{note}\n\n{result}\n\n---\n"
@@ -508,7 +508,7 @@ async def search_by_topic(
 @mcp.tool()
 @logged
 async def get_citation_context(paper_id: str, limit: int = 10) -> str:
-    """See how other papers cite a given paper — the actual sentences where they reference it.
+    """See how other papers cite a given paper, with the actual sentences where they reference it.
 
     Shows who cited the paper and what they said about it. Useful for understanding
     how a finding was received: supported, criticized, extended, or just mentioned
@@ -525,7 +525,7 @@ async def get_citation_context(paper_id: str, limit: int = 10) -> str:
     cache_key = f"citation_context:{paper_id}:{limit}"
     cached = cache.get(cache_key)
     if cached:
-        return cached + "\n\n(Cached result — citation contexts may have changed.)"
+        return cached + "\n\n(Cached result. Citation contexts may have changed.)"
 
     try:
         result = await semantic_scholar.get_citation_context(paper_id, limit=limit)
@@ -571,7 +571,7 @@ async def find_open_access(doi: str) -> str:
     Returns OA status, PDF links, host type (repository/publisher), version
     (published/accepted/submitted), and license info.
 
-    Needs UNPAYWALL_EMAIL in your .env — just your email address, no signup.
+    Needs UNPAYWALL_EMAIL in your .env, which is just your email address with no signup.
     All other tools work without it.
 
     Args:
@@ -595,7 +595,7 @@ async def find_open_access(doi: str) -> str:
             return (
                 "To find open access PDFs, add your email to .env:\n\n"
                 "  UNPAYWALL_EMAIL=you@example.com\n\n"
-                "That's it — no signup, no API key. Unpaywall just needs an email "
+                "No signup and no API key are needed. Unpaywall just needs an email "
                 "for contact purposes. All other Scholark tools work without this."
             )
         return f"Could not check open access for DOI '{normalized}'. {e.reason}"
@@ -659,8 +659,8 @@ async def index_local_pdfs() -> str:
 async def enable_semantic_search() -> str:
     """Install fastembed and embed the local library for semantic search.
 
-    Use when the user wants better local PDF search (finds paraphrases,
-    not just exact keywords). Downloads ~100MB on first use; installs to
+    Use when the user wants better local PDF search (finds paraphrases
+    as well as exact keywords). Downloads ~100MB on first use; installs to
     ~/.cache/scholark-1/libs, outside the main environment. This is a
     one-time setup. After this call, searches embed newly indexed PDFs
     automatically, so there's no need to run it again.
@@ -768,7 +768,7 @@ async def search_local_pdfs(query: str, limit: int = 8) -> str:
             if row["year"]:
                 ident += f" ({row['year']})"
         else:
-            ident = "⚠ unresolved identity — cite by filename only, or use resolve_local_pdf"
+            ident = "⚠ unresolved identity. Cite by filename only, or use resolve_local_pdf"
         sections.append(f"{header}\n{ident}\n---\n{row['text']}")
 
     mode = "hybrid keyword + semantic" if semantic_on else "BM25 keyword"

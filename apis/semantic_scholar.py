@@ -138,7 +138,7 @@ async def get_citation_context(paper_id: str, limit: int = 10) -> str:
         venue = citing.get("venue") or ""
 
         lines = [f"**{title}**"]
-        lines.append(f"  {authors} ({year}){f' — {venue}' if venue else ''}")
+        lines.append(f"  {authors} ({year}){f', {venue}' if venue else ''}")
         lines.append(f"  DOI: {doi}")
         for ctx in contexts:
             lines.append(f"  > \"{ctx}\"")

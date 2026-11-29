@@ -72,7 +72,7 @@ def normalize_doi(doi_input: str) -> str:
 async def _call_api(url, params=None):
     """Call make_request, translate HTTP errors to custom exceptions.
 
-    Sends a mailto param when a contact email is configured — this puts
+    Sends a mailto param when a contact email is configured. This puts
     requests in Crossref's polite pool (better rate limits and reliability).
     """
     email = contact_email("CROSSREF_MAILTO")
