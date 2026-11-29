@@ -121,3 +121,46 @@ async def test_query_bibliographic_empty_on_no_items():
         mock.return_value = {"message": {"items": []}}
         from apis.crossref import query_bibliographic
         assert await query_bibliographic("gibberish") == []
+
+
+# --- years from every date field, clean titles ---
+
+from apis import crossref
+
+
+def test_item_year_falls_back_to_issued():
+    assert crossref.item_year({"issued": {"date-parts": [[2024, 5]]}}) == 2024
+
+
+def test_item_year_prefers_print_then_online_then_published():
+    item = {
+        "published-print": {"date-parts": [[2020]]},
+        "published-online": {"date-parts": [[2019]]},
+        "published": {"date-parts": [[2018]]},
+        "issued": {"date-parts": [[2017]]},
+    }
+    assert crossref.item_year(item) == 2020
+    del item["published-print"]
+    assert crossref.item_year(item) == 2019
+    del item["published-online"]
+    assert crossref.item_year(item) == 2018
+
+
+def test_item_year_none_when_no_dates():
+    assert crossref.item_year({}) is None
+    assert crossref.item_year({"issued": {"date-parts": [[None]]}}) is None
+
+
+def test_clean_text_strips_tags_entities_and_whitespace():
+    assert crossref.clean_text("  <jats:p>Trust &amp;\n  <i>AI</i></jats:p> ") == "Trust & AI"
+
+
+def test_format_paper_cleans_title_and_uses_issued_year():
+    out = crossref.format_paper({"title": ["Trust &amp; <i>AI</i>"], "DOI": "10.1/x",
+                                 "issued": {"date-parts": [[2023]]}})
+    assert "**Trust & AI**" in out and "Year: 2023" in out
+
+
+def test_format_paper_cleans_abstract():
+    out = crossref.format_paper({"title": ["T"], "abstract": "<jats:p>A &lt; B</jats:p>"})
+    assert "  Abstract: A < B" in out

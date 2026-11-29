@@ -68,14 +68,6 @@ def title_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, _normalize(a), _normalize(b)).ratio()
 
 
-def _item_year(item: dict) -> int | None:
-    for key in ("published-print", "published-online", "issued"):
-        parts = item.get(key, {}).get("date-parts", [[]])
-        if parts and parts[0]:
-            return parts[0][0]
-    return None
-
-
 async def resolve_identity(pdf_path: str, first_pages_text: str) -> dict:
     """Resolve a PDF to a DOI. Never guesses: below-threshold title matches
     come back unresolved."""
@@ -105,7 +97,7 @@ async def resolve_identity(pdf_path: str, first_pages_text: str) -> dict:
         candidate = (item.get("title") or [""])[0]
         if candidate and title_similarity(title, candidate) >= SIMILARITY_THRESHOLD:
             return {"doi": item["DOI"].lower(), "title": candidate,
-                    "year": _item_year(item), "status": "resolved",
+                    "year": crossref.item_year(item), "status": "resolved",
                     "method": "title-lookup"}
 
     return {**unresolved, "title": title}
