@@ -15,7 +15,7 @@ from fastmcp import FastMCP
 
 load_dotenv()
 from apis import semantic_scholar, crossref, openalex, pubmed, unpaywall
-from apis.errors import SourceUnavailable
+from apis.errors import SourceUnavailable, RateLimited
 from cache import CacheDB
 from library.db import LibraryDB
 from library.indexer import index_folder
@@ -213,12 +213,24 @@ def _deduplicate_results(sections: list[str]) -> tuple[list[str], int]:
     return deduped_sections, total_removed
 
 
+def _unavailable_section(name: str, error: SourceUnavailable) -> str:
+    """Section for a source that failed. Names the Semantic Scholar key when it would help."""
+    line = f"{name} unavailable ({error.reason})."
+    if (
+        name == "Semantic Scholar"
+        and isinstance(error, RateLimited)
+        and not os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+    ):
+        line += " A free API key in SEMANTIC_SCHOLAR_API_KEY raises the limit."
+    return f"=== {name} ===\n{line}"
+
+
 async def _try_source(source_fn, name, query, limit, compact=False):
     """Try a search source, return formatted section string."""
     try:
         return f"=== {name} Results ===\n\n{await source_fn(query, limit, compact=compact)}"
     except SourceUnavailable as e:
-        return f"=== {name} ===\n{name} unavailable ({e.reason})."
+        return _unavailable_section(name, e)
 
 
 async def _retraction_note(doi: str) -> str:
@@ -430,7 +442,7 @@ async def search_by_topic(
             )
             return f"=== {name} Results ===\n\n{result}"
         except SourceUnavailable as e:
-            return f"=== {name} ===\n{name} unavailable ({e.reason})."
+            return _unavailable_section(name, e)
 
     results = await asyncio.gather(
         _try_topic_source(semantic_scholar.search_by_topic, "Semantic Scholar"),

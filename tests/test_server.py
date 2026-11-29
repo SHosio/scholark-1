@@ -355,3 +355,68 @@ async def test_batch_runs_at_most_three_at_once():
         from server import fetch_papers_details
         await fetch_papers_details([f"10.1/{i}" for i in range(8)])
         assert peak == 3
+
+
+def _patch_all_search_sources_rate_limited():
+    patches = [
+        patch(f"apis.{mod}.search", new_callable=AsyncMock,
+              side_effect=RateLimited(name))
+        for mod, name in [
+            ("semantic_scholar", "Semantic Scholar"), ("openalex", "OpenAlex"),
+            ("crossref", "Crossref"), ("pubmed", "Europe PMC"),
+        ]
+    ]
+    return patches
+
+
+@pytest.mark.asyncio
+async def test_search_papers_all_rate_limited_names_key(monkeypatch):
+    """Every source rate-limited: four unavailable lines, and the S2 key hint."""
+    monkeypatch.delenv("SEMANTIC_SCHOLAR_API_KEY", raising=False)
+    patches = _patch_all_search_sources_rate_limited()
+    for p in patches:
+        p.start()
+    try:
+        from server import search_papers
+        result = await search_papers("test query")
+    finally:
+        for p in patches:
+            p.stop()
+    lines = [line for line in result.splitlines() if "unavailable (" in line]
+    assert len(lines) == 4
+    assert (
+        "Semantic Scholar unavailable (rate limit exceeded). "
+        "A free API key in SEMANTIC_SCHOLAR_API_KEY raises the limit."
+    ) in result
+    assert "OpenAlex unavailable (rate limit exceeded)." in result
+
+
+@pytest.mark.asyncio
+async def test_search_papers_rate_limited_with_key_has_no_hint(monkeypatch):
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_API_KEY", "test-key")
+    patches = _patch_all_search_sources_rate_limited()
+    for p in patches:
+        p.start()
+    try:
+        from server import search_papers
+        result = await search_papers("test query")
+    finally:
+        for p in patches:
+            p.stop()
+    assert "Semantic Scholar unavailable (rate limit exceeded)." in result
+    assert "SEMANTIC_SCHOLAR_API_KEY" not in result
+
+
+@pytest.mark.asyncio
+async def test_search_by_topic_rate_limited_names_key(monkeypatch):
+    monkeypatch.delenv("SEMANTIC_SCHOLAR_API_KEY", raising=False)
+    with patch("apis.semantic_scholar.search_by_topic", new_callable=AsyncMock) as ss, \
+         patch("apis.openalex.search_by_topic", new_callable=AsyncMock) as oa, \
+         patch("apis.pubmed.search_by_topic", new_callable=AsyncMock) as pm:
+        ss.side_effect = RateLimited("Semantic Scholar")
+        oa.return_value = "**Paper B**\n  DOI: 10.1000/oa\n  [Source: OpenAlex]"
+        pm.return_value = "**Paper C**\n  DOI: 10.1000/pm\n  [Source: Europe PMC]"
+
+        from server import search_by_topic
+        result = await search_by_topic("HCI design", year_start=2020)
+        assert "A free API key in SEMANTIC_SCHOLAR_API_KEY raises the limit." in result
