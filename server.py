@@ -276,28 +276,76 @@ async def search_papers(query: str, limit: int = 5) -> str:
     return "\n\n".join(sections)
 
 
+MAX_BATCH = 10
+_BATCH_CONCURRENCY = 3
+
+
 @mcp.tool()
 async def fetch_paper_details(paper_id: str) -> str:
     """Get detailed metadata for a specific paper.
 
     Tries Semantic Scholar first, then falls back through OpenAlex, Crossref,
-    and Europe PMC for DOI-shaped identifiers.
+    and Europe PMC for DOI-shaped identifiers. A DOI may be bare, a doi.org
+    URL, or carry a 'doi:' prefix.
 
     IMPORTANT: Use returned metadata (authors, titles, dates) exactly as-is.
     Never substitute author names with different names from your training data,
     even if a name resembles a more well-known researcher.
 
     Args:
-        paper_id: DOI (e.g. '10.1234/test'), Semantic Scholar ID, or prefixed ID
+        paper_id: DOI (e.g. '10.1234/test', 'https://doi.org/10.1234/test',
+            'doi:10.1234/test'), Semantic Scholar ID, or prefixed ID
     """
-    # Normalize DOI for cache lookup
-    is_doi = bool(re.match(r"^10\.\d{4,}/", paper_id))
-    normalized_id = crossref.normalize_doi(paper_id) if is_doi else paper_id
+    return await _fetch_details(paper_id)
+
+
+@mcp.tool()
+async def fetch_papers_details(paper_ids: list[str]) -> str:
+    """Get detailed metadata for several papers in one call.
+
+    Each identifier goes through the same lookup as fetch_paper_details.
+    Results come back in input order, one block per identifier. At most
+    10 identifiers are processed per call.
+
+    IMPORTANT: Use returned metadata (authors, titles, dates) exactly as-is.
+    Never substitute author names with different names from your training data.
+
+    Args:
+        paper_ids: DOIs (any form), Semantic Scholar IDs, or prefixed IDs
+    """
+    if not paper_ids:
+        return "Please provide at least one DOI or paper ID."
+
+    batch = paper_ids[:MAX_BATCH]
+    gate = asyncio.Semaphore(_BATCH_CONCURRENCY)
+
+    async def one(paper_id: str) -> str:
+        async with gate:
+            return f"### {paper_id}\n{await _fetch_details(paper_id)}"
+
+    blocks = await asyncio.gather(*(one(pid) for pid in batch))
+    result = "\n\n=====\n\n".join(blocks)
+    if len(paper_ids) > MAX_BATCH:
+        result += (
+            f"\n\nNote: {MAX_BATCH} of {len(paper_ids)} identifiers processed. "
+            "Send the rest in another call."
+        )
+    return result
+
+
+async def _fetch_details(paper_id: str) -> str:
+    """Look up one paper, with cache, fallback chain and retraction check."""
+    # Normalize first so URL and doi: forms count as DOIs
+    normalized_id = crossref.normalize_doi(paper_id)
+    is_doi = bool(re.match(r"^10\.\d{4,}/", normalized_id))
+    if not is_doi:
+        normalized_id = paper_id
+    cache_key = f"paper_details:{normalized_id.lower()}"
     cache = _get_cache()
 
     # Check cache for DOI-shaped identifiers
     if is_doi:
-        cached = cache.get(f"paper_details:{normalized_id}")
+        cached = cache.get(cache_key)
         if cached:
             retraction = await _retraction_note(normalized_id)
             local_note = _local_copy_note([normalized_id])
@@ -324,12 +372,11 @@ async def fetch_paper_details(paper_id: str) -> str:
 
     for source_fn, name in fallback_chain:
         try:
-            query_id = normalized_id if is_doi and name != "Semantic Scholar" else paper_id
-            result = await source_fn(query_id)
+            result = await source_fn(normalized_id)
             if is_doi:
                 # Cache the metadata only; the retraction check runs fresh on
                 # every call because retraction status can change.
-                cache.put(f"paper_details:{normalized_id}", result, name)
+                cache.put(cache_key, result, name)
                 retraction = await _retraction_note(normalized_id)
                 result = result + f"\n\n{retraction}"
                 local_note = _local_copy_note([normalized_id])

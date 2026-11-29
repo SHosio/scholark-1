@@ -254,3 +254,104 @@ async def test_find_open_access_cache_hit():
         from server import find_open_access
         result = await find_open_access("10.1234/test")
         assert "Cached OA" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_details_accepts_url_form():
+    """A DOI given as a doi.org URL still reaches the DOI fallback sources."""
+    with patch("apis.semantic_scholar.get_paper_details", new_callable=AsyncMock) as ss, \
+         patch("apis.openalex.get_paper_details", new_callable=AsyncMock) as oa, \
+         patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr, \
+         patch("server._get_cache") as get_cache_mock:
+        get_cache_mock.return_value.get.return_value = None
+        ss.side_effect = SourceUnavailable("Semantic Scholar", "no data")
+        oa.return_value = "**Test Paper**\n  [Source: OpenAlex]"
+        retr.return_value = False
+
+        from server import fetch_paper_details
+        result = await fetch_paper_details("https://doi.org/10.1234/Test")
+        oa.assert_awaited_once_with("10.1234/Test")
+        assert "Data from OpenAlex (fallback)" in result
+
+
+@pytest.mark.asyncio
+async def test_fetch_details_one_cache_entry_for_three_forms(tmp_path):
+    """Bare, URL and doi: forms of one DOI share a single cache entry."""
+    from cache import CacheDB
+    db = CacheDB(str(tmp_path / "cache.db"))
+    with patch("apis.semantic_scholar.get_paper_details", new_callable=AsyncMock) as ss, \
+         patch("apis.openalex.is_retracted", new_callable=AsyncMock) as retr, \
+         patch("server._cache", db):
+        ss.return_value = "**Test Paper**\n  [Source: Semantic Scholar]"
+        retr.return_value = False
+
+        from server import fetch_paper_details
+        await fetch_paper_details("10.1234/Test")
+        second = await fetch_paper_details("https://doi.org/10.1234/test")
+        third = await fetch_paper_details("doi:10.1234/TEST")
+        ss.assert_awaited_once()
+        assert "Cached result" in second
+        assert "Cached result" in third
+
+
+@pytest.mark.asyncio
+async def test_batch_keeps_order_and_bad_ids():
+    """Each identifier gets its own block, in input order, failures included."""
+    async def fake(paper_id):
+        if paper_id == "bad":
+            return f"Could not find paper '{paper_id}' in any source."
+        return f"details {paper_id}"
+
+    with patch("server._fetch_details", side_effect=fake):
+        from server import fetch_papers_details
+        result = await fetch_papers_details(["10.1/a", "bad", "10.1/b"])
+        blocks = result.split("\n\n=====\n\n")
+        assert len(blocks) == 3
+        assert blocks[0] == "### 10.1/a\ndetails 10.1/a"
+        assert blocks[1].startswith("### bad\nCould not find")
+        assert blocks[2] == "### 10.1/b\ndetails 10.1/b"
+
+
+@pytest.mark.asyncio
+async def test_batch_caps_at_ten():
+    """More than ten identifiers process the first ten and say so."""
+    async def fake(paper_id):
+        return f"details {paper_id}"
+
+    ids = [f"10.1/{i}" for i in range(12)]
+    with patch("server._fetch_details", side_effect=fake) as fd:
+        from server import fetch_papers_details
+        result = await fetch_papers_details(ids)
+        assert result.count("### ") == 10
+        assert fd.await_count == 10
+        assert "### 10.1/10" not in result
+        assert result.endswith(
+            "Note: 10 of 12 identifiers processed. Send the rest in another call."
+        )
+
+
+@pytest.mark.asyncio
+async def test_batch_empty():
+    from server import fetch_papers_details
+    assert await fetch_papers_details([]) == "Please provide at least one DOI or paper ID."
+
+
+@pytest.mark.asyncio
+async def test_batch_runs_at_most_three_at_once():
+    """Lookups run concurrently but never more than three at a time."""
+    import asyncio
+    running = 0
+    peak = 0
+
+    async def fake(paper_id):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return f"details {paper_id}"
+
+    with patch("server._fetch_details", side_effect=fake):
+        from server import fetch_papers_details
+        await fetch_papers_details([f"10.1/{i}" for i in range(8)])
+        assert peak == 3
