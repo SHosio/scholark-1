@@ -1,7 +1,9 @@
 """OpenAlex API client for Scholark-1."""
 
+import os
+
 import httpx
-from apis import make_request, contact_email
+from apis import make_request
 from apis.errors import SourceUnavailable, RateLimited
 
 BASE_URL = "https://api.openalex.org/works"
@@ -72,19 +74,53 @@ def format_paper(work: dict, compact: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _auth_headers() -> dict | None:
+    """Bearer header for OPENALEX_API_KEY, read at call time.
+
+    OpenAlex replaced the mailto polite pool with API keys in 2026 and now
+    ignores mailto. A free key raises the daily budget tenfold. A header
+    keeps the key out of URLs and logs.
+    """
+    key = os.environ.get("OPENALEX_API_KEY", "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else None
+
+
+def _error_reason(response) -> str:
+    """The 'reason' or 'error' field of an OpenAlex error body, if any."""
+    try:
+        body = response.json()
+    except Exception:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    return str(body.get("reason") or body.get("error") or "")
+
+
 async def _call_api(url, params=None):
     """Call make_request, translate HTTP errors to custom exceptions."""
-    email = contact_email("OPENALEX_EMAIL")
-    if email:
-        if params is None:
-            params = {}
-        params["mailto"] = email
     try:
-        return await make_request(url, params=params)
+        return await make_request(url, headers=_auth_headers(), params=params)
     except httpx.HTTPStatusError as e:
-        if e.response.status_code == 429:
+        status = e.response.status_code
+        reason = _error_reason(e.response)
+        if status == 429:
+            if "daily_budget" in reason:
+                raise SourceUnavailable(
+                    "OpenAlex",
+                    "daily budget used up (resets at midnight UTC). "
+                    "A free OPENALEX_API_KEY raises it tenfold",
+                )
             raise RateLimited("OpenAlex")
-        raise SourceUnavailable("OpenAlex", f"HTTP {e.response.status_code}")
+        if "key_not_activated" in reason:
+            raise SourceUnavailable(
+                "OpenAlex",
+                "OPENALEX_API_KEY is not activated yet. Click the link OpenAlex emailed you",
+            )
+        if status in (401, 403) and _auth_headers():
+            raise SourceUnavailable(
+                "OpenAlex", f"HTTP {status}, check OPENALEX_API_KEY"
+            )
+        raise SourceUnavailable("OpenAlex", f"HTTP {status}")
 
 
 async def search(query: str, limit: int = 10, compact: bool = False) -> str:

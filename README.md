@@ -104,9 +104,10 @@ All configuration is optional. Without any config, 6 of 11 tools work immediatel
 
 | Variable | Required? | What it does | How to get it |
 |---|---|---|---|
-| `SCHOLARK_CONTACT_EMAIL` | No, but recommended | One email for all polite pools (OpenAlex, Crossref, Unpaywall). Fewer rate limits, and it unlocks `find_open_access` | Just your email |
+| `SCHOLARK_CONTACT_EMAIL` | No, but recommended | One email for the Crossref polite pool and Unpaywall. Fewer rate limits, and it unlocks `find_open_access` | Just your email |
 | `SEMANTIC_SCHOLAR_API_KEY` | No | Higher rate limits | [Free key](https://www.semanticscholar.org/product/api#api-key) |
-| `OPENALEX_EMAIL`, `CROSSREF_MAILTO`, `UNPAYWALL_EMAIL` | No | Per-service overrides; each falls back to `SCHOLARK_CONTACT_EMAIL` | Just your email |
+| `OPENALEX_API_KEY` | No, but recommended for heavy use | Ten times the daily OpenAlex budget (about 100 searches a day without a key, about 1,000 with one) | [Free key](https://openalex.org/settings/api-key) |
+| `CROSSREF_MAILTO`, `UNPAYWALL_EMAIL` | No | Per-service overrides; each falls back to `SCHOLARK_CONTACT_EMAIL` | Just your email |
 | `SCHOLARK_PDF_DIR` | No | Folder of PDFs to index and search locally; unlocks `index_local_pdfs`, `search_local_pdfs`, `resolve_local_pdf`, `enable_semantic_search` | A path to a folder of PDFs on your machine |
 | `SCHOLARK_PROJECT_DIR` | No | Project folder where the server writes its session log (see below) | The path to your paper's folder |
 
@@ -130,11 +131,13 @@ claude mcp add -s project scholark-1 -- uv run --project /path/to/scholark-1 sch
 
 **Without any config:** `search_papers`, `fetch_paper_details`, `fetch_papers_details`, `search_by_topic`, `doi_to_bibtex`, and `get_citation_context` all work. You get results from Semantic Scholar, OpenAlex, Crossref, and Europe PMC.
 
-**Add one email (`SCHOLARK_CONTACT_EMAIL`):** Unlocks `find_open_access` and puts your requests in the OpenAlex and Crossref polite pools. No signup and no API key are needed, just an email address for contact purposes.
+**Add one email (`SCHOLARK_CONTACT_EMAIL`):** Unlocks `find_open_access` and puts your requests in the Crossref polite pool. No signup and no API key are needed, just an email address for contact purposes.
 
 **Add a Semantic Scholar API key:** Free to request, gives you a dedicated rate limit instead of sharing the pool.
 
-**Rate limits:** a rate-limited request is retried twice, after 1 and then 2 seconds, before the source is reported as unavailable. A free Semantic Scholar API key raises the limit.
+**Add an OpenAlex API key:** Free, and the key works once you click the activation link OpenAlex emails you. Without a key OpenAlex allows about 100 searches a day per machine, resetting at midnight UTC. When that runs out, searches carry on from the other sources and the output says why OpenAlex is missing. DOI lookups and retraction checks cost nothing.
+
+**Rate limits:** a rate-limited request is retried twice, after 1 and then 2 seconds, before the source is reported as unavailable. Free Semantic Scholar and OpenAlex API keys raise the limits.
 
 **Where files live on your disk:** everything Scholark-1 stores sits under `~/.cache/scholark-1/` in your home directory (all platforms). `papers.db` holds cached API lookups, `library.db` holds the local PDF index if you use one, and `libs/` appears only if you enable semantic search (the ~100MB embedding model lives there, and it survives updates and reinstalls). Delete the folder any time; caches rebuild and the PDF index recreates itself on the next search, though semantic search would need one more `enable_semantic_search` run.
 

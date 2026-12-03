@@ -167,11 +167,58 @@ async def test_search_by_topic_with_year_filter():
 
 
 @pytest.mark.asyncio
-async def test_search_sends_mailto_read_at_call_time(monkeypatch):
-    monkeypatch.setenv("OPENALEX_EMAIL", "polite@example.com")
+async def test_search_sends_api_key_header_read_at_call_time(monkeypatch):
+    monkeypatch.setenv("OPENALEX_API_KEY", "secret-key")
     fake_resp = {"results": [_fake_openalex_work()]}
     with patch("apis.openalex.make_request", new_callable=AsyncMock) as mock:
         mock.return_value = fake_resp
         await search("test query")
-        params = mock.call_args.kwargs.get("params") or mock.call_args[1].get("params")
-        assert params.get("mailto") == "polite@example.com"
+        kwargs = mock.call_args.kwargs
+        assert kwargs["headers"] == {"Authorization": "Bearer secret-key"}
+        assert "api_key" not in kwargs["params"]
+        assert "mailto" not in kwargs["params"]
+
+
+@pytest.mark.asyncio
+async def test_no_api_key_sends_no_auth_header(monkeypatch):
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    monkeypatch.setenv("SCHOLARK_CONTACT_EMAIL", "polite@example.com")
+    fake_resp = {"results": [_fake_openalex_work()]}
+    with patch("apis.openalex.make_request", new_callable=AsyncMock) as mock:
+        mock.return_value = fake_resp
+        await search("test query")
+        kwargs = mock.call_args.kwargs
+        assert kwargs["headers"] is None
+        assert "mailto" not in kwargs["params"]
+
+
+def _status_error(status, body):
+    request = httpx.Request("GET", "https://api.openalex.org/works")
+    response = httpx.Response(status, json=body, request=request)
+    return httpx.HTTPStatusError("err", request=request, response=response)
+
+
+@pytest.mark.asyncio
+async def test_daily_budget_429_is_unavailable_with_hint(monkeypatch):
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    with patch("apis.openalex.make_request", new_callable=AsyncMock) as mock:
+        mock.side_effect = _status_error(429, {"reason": "daily_budget"})
+        with pytest.raises(SourceUnavailable, match="OPENALEX_API_KEY"):
+            await search("test query")
+
+
+@pytest.mark.asyncio
+async def test_per_second_429_is_rate_limited(monkeypatch):
+    with patch("apis.openalex.make_request", new_callable=AsyncMock) as mock:
+        mock.side_effect = _status_error(429, {"reason": "requests_per_second"})
+        with pytest.raises(RateLimited):
+            await search("test query")
+
+
+@pytest.mark.asyncio
+async def test_inactive_key_names_the_fix(monkeypatch):
+    monkeypatch.setenv("OPENALEX_API_KEY", "new-key")
+    with patch("apis.openalex.make_request", new_callable=AsyncMock) as mock:
+        mock.side_effect = _status_error(403, {"error": "key_not_activated"})
+        with pytest.raises(SourceUnavailable, match="not activated"):
+            await search("test query")

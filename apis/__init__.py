@@ -17,7 +17,7 @@ MAX_RETRY_AFTER = 5.0
 def contact_email(service_env: str) -> str:
     """Resolve the contact email for a service's polite pool.
 
-    The service-specific variable (e.g. OPENALEX_EMAIL, CROSSREF_MAILTO,
+    The service-specific variable (e.g. CROSSREF_MAILTO,
     UNPAYWALL_EMAIL) wins; SCHOLARK_CONTACT_EMAIL is the shared fallback so
     users can set one email once. Read at call time, not import time, so
     .env loading order and tests behave predictably.

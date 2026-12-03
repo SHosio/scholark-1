@@ -1,6 +1,6 @@
 [project]
 name = "scholark-1"
-version = "0.3.0"
+version = "0.3.1"
 description = "MCP server for academic literature search across Semantic Scholar, OpenAlex, Crossref, and Europe PMC in parallel, with DOI dedup, BibTeX, open access lookup, and retraction alerts"
 readme = "README.md"
 requires-python = ">=3.11"

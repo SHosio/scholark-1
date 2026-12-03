@@ -114,16 +114,16 @@ async def test_make_request_text_http_error_raises():
 
 def test_contact_email_specific_var_wins(monkeypatch):
     from apis import contact_email
-    monkeypatch.setenv("OPENALEX_EMAIL", "specific@example.com")
+    monkeypatch.setenv("CROSSREF_MAILTO", "specific@example.com")
     monkeypatch.setenv("SCHOLARK_CONTACT_EMAIL", "shared@example.com")
-    assert contact_email("OPENALEX_EMAIL") == "specific@example.com"
+    assert contact_email("CROSSREF_MAILTO") == "specific@example.com"
 
 
 def test_contact_email_falls_back_to_shared(monkeypatch):
     from apis import contact_email
-    monkeypatch.delenv("OPENALEX_EMAIL", raising=False)
+    monkeypatch.delenv("CROSSREF_MAILTO", raising=False)
     monkeypatch.setenv("SCHOLARK_CONTACT_EMAIL", "shared@example.com")
-    assert contact_email("OPENALEX_EMAIL") == "shared@example.com"
+    assert contact_email("CROSSREF_MAILTO") == "shared@example.com"
 
 
 def test_contact_email_empty_when_unset(monkeypatch):
